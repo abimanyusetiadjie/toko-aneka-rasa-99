@@ -6,7 +6,7 @@
 		ChevronRight, ChevronLeft, Menu, X, ArrowRight, Truck, Award, Sparkles,
 		MessageCircle, ExternalLink, User, ShoppingCart,
 		Plus, Minus, Trash2, CheckCircle2, ThumbsUp, ChevronDown, HelpCircle,
-		Package, Store, Check, Coffee, Eye, Flame
+		Package, Store, Check, Coffee, Eye, Flame, Volume2, VolumeX
 	} from 'lucide-svelte';
 
 	let { data }: { data: PageData } = $props();
@@ -20,6 +20,63 @@
 	let cartOpen = $state(false);
 	let waBubbleVisible = $state(true);
 	let activeSection = $state('hero');
+
+	// Welcome Modal & Jingle Audio Player (22s–40s loop)
+	let showWelcomeModal = $state(true);
+	let isJinglePlaying = $state(false);
+	let jingleAudio = $state<HTMLAudioElement | null>(null);
+
+	async function startJingle() {
+		if (!jingleAudio) return;
+		try {
+			jingleAudio.volume = 0.65;
+			jingleAudio.muted = false;
+			if (jingleAudio.paused) {
+				await jingleAudio.play();
+			}
+			isJinglePlaying = true;
+		} catch {
+			isJinglePlaying = false;
+		}
+	}
+
+	function stopJingle() {
+		if (!jingleAudio) return;
+		jingleAudio.pause();
+		jingleAudio.currentTime = 0;
+		isJinglePlaying = false;
+	}
+
+	async function handleStartShopping() {
+		await startJingle();
+		showWelcomeModal = false;
+	}
+
+	function handleEnterMuted() {
+		stopJingle();
+		showWelcomeModal = false;
+	}
+
+	async function toggleJingle() {
+		if (!jingleAudio) return;
+		if (isJinglePlaying && !jingleAudio.paused) {
+			jingleAudio.pause();
+			isJinglePlaying = false;
+		} else {
+			await startJingle();
+		}
+	}
+
+	$effect(() => {
+		if (typeof document !== 'undefined') {
+			document.body.style.overflow = showWelcomeModal ? 'hidden' : '';
+		}
+		return () => {
+			if (typeof document !== 'undefined') {
+				document.body.style.overflow = '';
+			}
+		};
+	});
 
 	// Lightbox Modal for Posters
 	let activePosterModal = $state<string | null>(null);
@@ -298,7 +355,7 @@
 		}
 	];
 
-onMount(() => {
+	onMount(() => {
 		const observer = new IntersectionObserver((entries) => {
 			entries.forEach(entry => {
 				if (entry.isIntersecting) {
@@ -318,6 +375,36 @@ onMount(() => {
 		}, { threshold: 0.3, rootMargin: '-10% 0px -50% 0px' });
 		
 		document.querySelectorAll('section[id]').forEach(el => sectionObserver.observe(el));
+
+		// Coba mulai musik secara otomatis jika browser mengizinkan autoplay
+		if (jingleAudio) {
+			jingleAudio.volume = 0.65;
+			jingleAudio.play()
+				.then(() => {
+					isJinglePlaying = true;
+				})
+				.catch(() => {
+					// Browser memblokir autoplay sebelum interaksi pertama;
+					// musik akan langsung aktif saat pengunjung klik "Mulai Belanja".
+					isJinglePlaying = false;
+				});
+		}
+
+		const handleKeydown = (e: KeyboardEvent) => {
+			if (e.key === 'Escape' && showWelcomeModal) {
+				handleEnterMuted();
+			}
+		};
+		window.addEventListener('keydown', handleKeydown);
+
+		return () => {
+			observer.disconnect();
+			sectionObserver.disconnect();
+			window.removeEventListener('keydown', handleKeydown);
+			if (jingleAudio) {
+				jingleAudio.pause();
+			}
+		};
 	});
 </script>
 
@@ -331,6 +418,7 @@ onMount(() => {
 	<meta property="og:title" content="Toko Aneka Rasa 99 Poris | Makanan Khas Bangka & Agen Kerupuk Mentah" />
 	<meta property="og:description" content="Pusat Grosir & Eceran Kemplang Panggang, Getas Tenggiri, Terasi Super, dan Aneka Kerupuk Mentah Siap Kirim Seluruh Indonesia!" />
 	<meta property="og:image" content="https://tokoanekarasa99.my.id/images/banners/poster-khas-bangka.jpg" />
+	<link rel="preload" as="image" href="/images/mascot-aneka-rasa-99.webp" type="image/webp" fetchpriority="high" />
 	<link rel="preload" as="image" href="/images/banners/poster-khas-bangka.webp" type="image/webp" fetchpriority="high" />
 	<link rel="preconnect" href="https://fonts.googleapis.com" />
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
@@ -442,9 +530,156 @@ onMount(() => {
 		animation: breathe 8s ease-in-out infinite 4s;
 	}
 
+	/* Welcome Modal Entrance & Audio Equalizer */
+	@keyframes modal-pop {
+		0% { opacity: 0; transform: scale(0.94) translateY(12px); }
+		100% { opacity: 1; transform: scale(1) translateY(0); }
+	}
+	.animate-modal-pop {
+		animation: modal-pop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+	}
+	@keyframes eq-bounce {
+		0%, 100% { transform: scaleY(0.35); }
+		50% { transform: scaleY(1); }
+	}
+	.eq-bar-1 {
+		animation: eq-bounce 0.75s ease-in-out infinite;
+		transform-origin: bottom;
+	}
+	.eq-bar-2 {
+		animation: eq-bounce 0.55s ease-in-out infinite 0.18s;
+		transform-origin: bottom;
+	}
+	.eq-bar-3 {
+		animation: eq-bounce 0.85s ease-in-out infinite 0.32s;
+		transform-origin: bottom;
+	}
+
 </style>
 
 <div class="min-h-screen bg-[#FCFAF6] text-slate-800 font-sans selection:bg-red-500 selection:text-white relative overflow-x-clip w-full">
+
+	<!-- ===== JINGLE AUDIO PLAYER (22s–40s SEAMLESS LOOP) ===== -->
+	<audio
+		bind:this={jingleAudio}
+		loop
+		preload="auto"
+		playsinline
+		onplay={() => (isJinglePlaying = true)}
+		onpause={() => (isJinglePlaying = false)}
+	>
+		<source src="/audio/jingle-aneka-rasa-99.m4a" type="audio/mp4" />
+		<source src="/audio/jingle-aneka-rasa-99.mp3" type="audio/mpeg" />
+	</audio>
+
+	<!-- ===== WELCOME MODAL (PERMULAAN WEBSITE + MULAI MUSIK) ===== -->
+	{#if showWelcomeModal}
+	<div
+		class="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="welcome-modal-title"
+	>
+		<div class="animate-modal-pop relative w-full max-w-[560px] bg-white rounded-[28px] shadow-2xl shadow-black/30 p-5 sm:p-6 pt-8 sm:pt-6 border border-white/90">
+			<!-- Tombol Tutup (X) -->
+			<button
+				type="button"
+				onclick={handleEnterMuted}
+				class="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition cursor-pointer"
+				aria-label="Tutup sambutan"
+			>
+				<X class="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+			</button>
+
+			<div class="flex flex-col sm:flex-row items-center sm:items-stretch gap-5 sm:gap-6">
+				<!-- Left: Mascot Stage dengan Efek 3D Pop-Out Mahkota Bangka -->
+				<div class="relative w-[174px] h-[206px] sm:w-[194px] sm:h-[242px] shrink-0 mt-3 sm:mt-1.5 select-none">
+					<!-- Kotak Latar Belakang Crimson Bangka + Garis Bawah Emas -->
+					<div class="absolute inset-x-0 top-4 bottom-0 rounded-2xl bg-gradient-to-b from-[#A6192E] via-[#7E0F21] to-[#4E0713] border-b-[5px] border-[#FFC24C] shadow-lg shadow-red-950/25 overflow-hidden">
+						<!-- Ambient Golden Backlight -->
+						<div class="absolute top-3 left-1/2 -translate-x-1/2 w-36 h-36 rounded-full bg-[#FFC24C]/25 blur-2xl"></div>
+						<div class="absolute -bottom-8 -right-8 w-28 h-28 rounded-full bg-red-500/20 blur-xl"></div>
+					</div>
+
+					<!-- Karakter Maskot (Mahkota menonjol keluar di atas, bagian bawah terpotong rapi di bingkai) -->
+					<div class="absolute inset-x-0 -top-5 bottom-[5px] overflow-hidden rounded-b-[13px] flex items-start justify-center pointer-events-none">
+						<picture class="w-[96%] sm:w-[98%] block">
+							<source srcset="/images/mascot-aneka-rasa-99.webp" type="image/webp" />
+							<img
+								src="/images/mascot-aneka-rasa-99.png"
+								alt="Maskot Toko Aneka Rasa 99"
+								class="w-full h-auto object-contain drop-shadow-[0_10px_18px_rgba(25,4,8,0.45)]"
+								width="441"
+								height="760"
+								fetchpriority="high"
+							/>
+						</picture>
+					</div>
+				</div>
+
+				<!-- Right: Greeting & Action Buttons -->
+				<div class="flex-1 flex flex-col justify-center text-center sm:text-left sm:pr-5 w-full">
+					<span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.14em] text-[#C8102E] mb-1">
+						Selamat Datang Di
+					</span>
+					<h2 id="welcome-modal-title" class="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight leading-tight">
+						Toko Aneka Rasa 99
+					</h2>
+					<p class="text-xs sm:text-[13.5px] text-slate-500 leading-relaxed mt-1.5 mb-5">
+						Pusat oleh-oleh khas Bangka &amp; agen kerupuk mentah sejak 2020 di Poris, Tangerang.
+					</p>
+
+					<div class="space-y-2.5">
+						<button
+							type="button"
+							onclick={handleStartShopping}
+							class="shimmer-btn w-full bg-[#DC2626] hover:bg-[#B91C1C] active:scale-[0.98] text-white font-extrabold text-sm sm:text-[15px] py-3.5 px-5 rounded-2xl shadow-lg shadow-red-600/25 hover:shadow-xl hover:shadow-red-600/35 flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+						>
+							<Volume2 class="w-5 h-5 shrink-0" />
+							<span>Mulai Belanja</span>
+						</button>
+						<button
+							type="button"
+							onclick={handleEnterMuted}
+							class="w-full bg-slate-100 hover:bg-slate-200/80 active:scale-[0.98] text-slate-600 font-bold text-xs sm:text-sm py-3 px-5 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer"
+						>
+							<VolumeX class="w-4 h-4 shrink-0" />
+							<span>Tanpa Suara</span>
+						</button>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+	{/if}
+
+	<!-- ===== FLOATING JINGLE AUDIO CONTROL (KIRI BAWAH) ===== -->
+	{#if !showWelcomeModal}
+	<div class="fixed bottom-5 left-4 sm:left-6 z-40">
+		<button
+			type="button"
+			onclick={toggleJingle}
+			class="group flex items-center gap-2.5 pl-3 pr-3.5 py-2.5 rounded-full border shadow-lg transition-all duration-200 cursor-pointer active:scale-95 {isJinglePlaying
+				? 'bg-[#A6192E] hover:bg-[#8E1426] text-white border-[#FFC24C]/70 shadow-red-900/25'
+				: 'bg-white/95 hover:bg-white text-slate-700 border-slate-200/90 shadow-slate-900/10 backdrop-blur-md'}"
+			aria-label={isJinglePlaying ? 'Matikan Jingle Toko' : 'Putar Jingle Toko'}
+			title={isJinglePlaying ? 'Klik untuk mematikan jingle' : 'Klik untuk memutar jingle Toko Aneka Rasa 99'}
+		>
+			{#if isJinglePlaying}
+				<span class="flex items-end gap-[2.5px] h-3.5 w-3.5 justify-center shrink-0" aria-hidden="true">
+					<span class="w-[3px] h-full rounded-full bg-[#FFC24C] eq-bar-1"></span>
+					<span class="w-[3px] h-full rounded-full bg-[#FFC24C] eq-bar-2"></span>
+					<span class="w-[3px] h-full rounded-full bg-[#FFC24C] eq-bar-3"></span>
+				</span>
+				<span class="text-xs font-extrabold tracking-tight hidden sm:inline">Jingle 99</span>
+				<Volume2 class="w-4 h-4 text-[#FFC24C] shrink-0" />
+			{:else}
+				<VolumeX class="w-4 h-4 text-slate-400 group-hover:text-red-600 transition-colors shrink-0" />
+				<span class="text-xs font-bold text-slate-600 group-hover:text-slate-900 hidden sm:inline">Putar Jingle</span>
+			{/if}
+		</button>
+	</div>
+	{/if}
 
 	<!-- ===== LIGHTBOX MODAL FOR POSTERS ===== -->
 	{#if activePosterModal}
