@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import type { ActionData } from './$types';
 	import { User, Lock, AlertCircle, ShoppingCart, ArrowLeft, ShieldCheck } from 'lucide-svelte';
+	import logoWebp from '$lib/assets/logo.webp';
 
 	let { form } = $props<{ form: ActionData }>();
 	
@@ -16,7 +17,7 @@
 				<span>Kembali ke Halaman Toko</span>
 			</a>
 		</div>
-		<img src="/logo.png" alt="Toko Aneka Rasa 99" class="w-20 h-20 mx-auto rounded-full object-cover border-2 border-slate-300 shadow-md mb-3" />
+		<img src={logoWebp} alt="Toko Aneka Rasa 99" width="80" height="80" decoding="async" class="w-20 h-20 mx-auto rounded-full object-cover border-2 border-slate-300 shadow-md mb-3" />
 		<h2 class="text-center text-2xl font-extrabold text-slate-900 tracking-tight">
 			Toko Aneka Rasa 99
 		</h2>

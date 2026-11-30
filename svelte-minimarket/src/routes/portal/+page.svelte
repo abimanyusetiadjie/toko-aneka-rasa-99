@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import logoWebp from '$lib/assets/logo.webp';
 	import {
 		ShoppingCart,
 		Package,
@@ -40,8 +41,11 @@
 	<header class="bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap justify-between items-center gap-3 shadow-xs">
 		<div class="flex items-center gap-3">
 			<img
-				src="/logo.png"
+				src={logoWebp}
 				alt="Toko Aneka Rasa 99"
+				width="44"
+				height="44"
+				decoding="async"
 				class="w-10 h-10 sm:w-11 sm:h-11 rounded-full object-cover border-2 border-amber-400 shadow-xs shrink-0"
 			/>
 			<div>

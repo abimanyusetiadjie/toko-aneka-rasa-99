@@ -4,7 +4,9 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
 	plugins: [tailwindcss(), sveltekit()],
+	assetsInclude: ['**/*.m4a'],
 	build: {
+		assetsInlineLimit: 0,
 		chunkSizeWarningLimit: 1000
 	}
 });

@@ -3,6 +3,7 @@
 	import { page } from '$app/stores';
 	import { invalidateAll } from '$app/navigation';
 	import { REALTIME_CHANNEL_NAME } from '$lib/stores/local-catalog.svelte';
+	import logoWebp from '$lib/assets/logo.webp';
 	import {
 		LayoutDashboard,
 		Package,
@@ -119,7 +120,7 @@
 			>
 				<Menu class="w-5 h-5" />
 			</button>
-			<img src="/logo.png" alt="Toko Aneka Rasa 99" class="w-7 h-7 rounded-full object-cover border border-slate-300" />
+			<img src={logoWebp} alt="Toko Aneka Rasa 99" width="28" height="28" decoding="async" class="w-7 h-7 rounded-full object-cover border border-slate-300" />
 			<div>
 				<h1 class="font-extrabold text-xs tracking-tight text-slate-900 leading-tight">Aneka Rasa 99</h1>
 				<p class="text-[9px] text-slate-500 font-mono">Control Center</p>
@@ -163,7 +164,7 @@
 		<!-- Drawer Header -->
 		<div class="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
 			<div class="flex items-center gap-3">
-				<img src="/logo.png" alt="Toko Aneka Rasa 99" class="w-9 h-9 rounded-full object-cover border border-slate-300 shadow-xs" />
+				<img src={logoWebp} alt="Toko Aneka Rasa 99" width="36" height="36" decoding="async" class="w-9 h-9 rounded-full object-cover border border-slate-300 shadow-xs" />
 				<div>
 					<h2 class="font-extrabold text-sm tracking-tight text-slate-900">Aneka Rasa 99</h2>
 					<p class="text-[10px] text-slate-500 font-mono">Control Center & Gudang</p>

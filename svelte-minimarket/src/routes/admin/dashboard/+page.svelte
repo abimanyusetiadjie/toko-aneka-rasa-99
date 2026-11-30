@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import logoWebp from '$lib/assets/logo.webp';
 	import {
 		TrendingUp,
 		ShoppingBag,
@@ -1202,7 +1203,7 @@
 				<!-- Kop Surat Toko Resmi -->
 				<div class="border-b-4 border-double border-slate-900 pb-4 flex items-center justify-between gap-4">
 					<div class="flex items-center gap-4">
-						<img src="/logo.png" alt="Logo Toko Aneka Rasa 99" class="w-16 h-16 rounded-full object-cover border-2 border-slate-300 shrink-0" />
+						<img src={logoWebp} alt="Logo Toko Aneka Rasa 99" width="64" height="64" loading="lazy" decoding="async" class="w-16 h-16 rounded-full object-cover border-2 border-slate-300 shrink-0" />
 						<div>
 							<h1 class="text-xl sm:text-2xl font-black tracking-tight text-slate-950 uppercase">Toko Aneka Rasa 99</h1>
 							<p class="text-xs font-bold text-slate-700">Agen Kerupuk Mentah & Pusat Oleh-Oleh Khas Bangka</p>

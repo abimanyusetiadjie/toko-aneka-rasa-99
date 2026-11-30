@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick } from 'svelte';
+	import logoWebp from '$lib/assets/logo.webp';
 	import {
 		cart,
 		paymentMethod,
@@ -1578,7 +1579,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			<a href="/portal" class="p-1.5 bg-slate-100 hover:bg-slate-200 rounded border border-slate-300 text-slate-600 hover:text-slate-900 transition-colors shrink-0" title="Kembali ke Pusat Kendali (Pilih Modul)">
 				<ArrowLeft class="w-4 h-4" />
 			</a>
-			<img src="/logo.png" alt="Toko Aneka Rasa 99" class="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-slate-300 shadow-xs shrink-0" />
+			<img src={logoWebp} alt="Toko Aneka Rasa 99" width="36" height="36" decoding="async" class="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border border-slate-300 shadow-xs shrink-0" />
 			<div class="min-w-0">
 				<h1 class="text-xs sm:text-sm font-black tracking-tight text-slate-900 flex items-center gap-1.5 truncate">
 					<span class="truncate">{storeName}</span>

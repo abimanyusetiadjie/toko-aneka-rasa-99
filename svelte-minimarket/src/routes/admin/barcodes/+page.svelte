@@ -16,6 +16,7 @@
 		Sliders
 	} from 'lucide-svelte';
 	import JsBarcode from 'jsbarcode';
+	import logoWebp from '$lib/assets/logo.webp';
 
 	let { data, form } = $props<{ data: PageData; form?: ActionData }>();
 
@@ -246,7 +247,7 @@
 				<a href="/admin/inventory" class="p-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-slate-600 transition-colors">
 					<ArrowLeft class="w-4 h-4" />
 				</a>
-				<img src="/logo.png" alt="Toko Aneka Rasa 99" class="w-10 h-10 rounded-full object-cover border border-slate-300 shadow-xs" />
+				<img src={logoWebp} alt="Toko Aneka Rasa 99" width="40" height="40" decoding="async" class="w-10 h-10 rounded-full object-cover border border-slate-300 shadow-xs" />
 				<div>
 					<h1 class="text-base font-black text-slate-900 flex items-center gap-2">
 						Lembar Cetak Label Barcode Produk

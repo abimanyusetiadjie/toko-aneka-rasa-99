@@ -1,15 +1,30 @@
 <script lang="ts">
-	import type { PageData } from './$types';
 	import { onMount } from 'svelte';
 	import {
 		Phone, MapPin, Clock, Star, ShoppingBag, ShieldCheck,
-		ChevronRight, ChevronLeft, Menu, X, ArrowRight, Truck, Award, Sparkles,
-		MessageCircle, ExternalLink, User, ShoppingCart,
-		Plus, Minus, Trash2, CheckCircle2, ThumbsUp, ChevronDown, HelpCircle,
-		Package, Store, Check, Coffee, Eye, Flame, Volume2, VolumeX
+		ChevronRight, ChevronLeft, Menu, X, Truck, Award,
+		MessageCircle, User, ShoppingCart,
+		Plus, Minus, Trash2, ChevronDown,
+		Package, Eye, Flame, Volume2, VolumeX
 	} from 'lucide-svelte';
 
-	let { data }: { data: PageData } = $props();
+	// Optimized WebP & Audio Assets (Immutable 1-Year Browser Cache via Vite)
+	import logoWebp from '$lib/assets/logo.webp';
+	import shopeeIconWebp from '$lib/assets/shopee-icon.webp';
+	import mascotWebp from '$lib/assets/images/mascot-aneka-rasa-99.webp';
+	import posterKhasBangkaWebp from '$lib/assets/images/banners/poster-khas-bangka.webp';
+	import posterKerupukMentahWebp from '$lib/assets/images/banners/poster-kerupuk-mentah.webp';
+	import bannerTokoWebp from '$lib/assets/images/banner-toko.webp';
+	import imgKemplangMm from '$lib/assets/images/products/kemplang-mm.webp';
+	import imgSteakCumi from '$lib/assets/images/products/steak-cumi-kuda-laut.webp';
+	import imgGetasLonceng from '$lib/assets/images/products/getes-lonceng-mas.webp';
+	import imgTerasi from '$lib/assets/images/products/terasi.webp';
+	import imgKopiKingkong from '$lib/assets/images/products/kopi-kingkong.webp';
+	import imgKopiCap1 from '$lib/assets/images/products/kopi-cap-1-biru.webp';
+	import imgKerupukTenggiri from '$lib/assets/images/products/kerupuk-mentah-tenggiri.webp';
+	import imgKerupukBawang from '$lib/assets/images/products/kerupuk-bawang-mentah.webp';
+	import jingleM4a from '$lib/assets/audio/jingle-aneka-rasa-99.m4a';
+	import jingleMp3 from '$lib/assets/audio/jingle-aneka-rasa-99.mp3';
 
 	const WA_PHONE = '6281387109586';
 	const STORE_NAME = 'Toko Aneka Rasa 99';
@@ -18,8 +33,9 @@
 
 	let mobileMenuOpen = $state(false);
 	let cartOpen = $state(false);
-	let waBubbleVisible = $state(true);
 	let activeSection = $state('hero');
+	let shouldLoadMap = $state(false);
+	let mapContainerEl = $state<HTMLDivElement | null>(null);
 
 	// Welcome Modal & Jingle Audio Player (22s–40s loop)
 	let showWelcomeModal = $state(true);
@@ -100,7 +116,7 @@
 	}
 
 	const PRODUCTS: FeaturedProduct[] = [
-				{
+		{
 			id: 'p1',
 			name: 'Kemplang Panggang Cap MM Asli Bangka',
 			category: 'khas-bangka',
@@ -110,8 +126,7 @@
 			weight: '250 gr',
 			rating: 5.0,
 			reviewsCount: 142,
-			image: '/images/products/kemplang-mm.jpg',
-			webp: '/images/products/kemplang-mm.webp',
+			image: imgKemplangMm,
 			badge: '🔥 Paling Laris',
 			highlight: 'Sambal Terasi Asli'
 		},
@@ -125,8 +140,7 @@
 			weight: '250 gr',
 			rating: 4.9,
 			reviewsCount: 89,
-			image: '/images/products/steak-cumi-kuda-laut.jpg',
-			webp: '/images/products/steak-cumi-kuda-laut.webp',
+			image: imgSteakCumi,
 			badge: '🦑 Terlaris',
 			highlight: 'Asli Telur Cumi'
 		},
@@ -140,8 +154,7 @@
 			weight: '250 gr',
 			rating: 4.9,
 			reviewsCount: 115,
-			image: '/images/products/getes-lonceng-mas.jpg',
-			webp: '/images/products/getes-lonceng-mas.webp',
+			image: imgGetasLonceng,
 			badge: '⭐ Favorit',
 			highlight: 'Super Renyah'
 		},
@@ -155,8 +168,7 @@
 			weight: '500 gr',
 			rating: 5.0,
 			reviewsCount: 231,
-			image: '/images/products/terasi.png',
-			webp: '/images/products/terasi.webp',
+			image: imgTerasi,
 			badge: '🌶️ Bumbu Wajib',
 			highlight: 'Wangi Khas'
 		},
@@ -170,8 +182,7 @@
 			weight: '200 gr',
 			rating: 4.8,
 			reviewsCount: 76,
-			image: '/images/products/kopi kingkong.png',
-			webp: '/images/products/kopi-kingkong.webp',
+			image: imgKopiKingkong,
 			badge: '☕ Legendaris',
 			highlight: 'Aroma Kuat'
 		},
@@ -185,12 +196,11 @@
 			weight: '250 gr',
 			rating: 4.9,
 			reviewsCount: 104,
-			image: '/images/products/kopi cap 1 biru.png',
-			webp: '/images/products/kopi-cap-1-biru.webp',
+			image: imgKopiCap1,
 			badge: '🏆 Klasik',
 			highlight: 'Sejak 1968'
 		},
-				{
+		{
 			id: 'p7',
 			name: 'Kerupuk Ikan Mentah Palembang 1kg',
 			category: 'kerupuk-mentah',
@@ -200,8 +210,7 @@
 			weight: '1 kg',
 			rating: 4.9,
 			reviewsCount: 88,
-			image: '/images/products/kerupuk mentah  tenggiri.png',
-			webp: '/images/products/kerupuk-mentah-tenggiri.webp',
+			image: imgKerupukTenggiri,
 			badge: '⭐ Premium',
 			highlight: 'Mengembang Sempurna'
 		},
@@ -215,8 +224,7 @@
 			weight: '1 kg',
 			rating: 4.7,
 			reviewsCount: 56,
-			image: '/images/products/kerupuk bawang mentah.png',
-			webp: '/images/products/kerupuk-bawang-mentah.webp',
+			image: imgKerupukBawang,
 			badge: '📦 Hemat',
 			highlight: 'Praktis'
 		}
@@ -376,6 +384,18 @@
 		
 		document.querySelectorAll('section[id]').forEach(el => sectionObserver.observe(el));
 
+		// Defer Google Maps iframe until user scrolls near the Lokasi section
+		let mapObserver: IntersectionObserver | null = null;
+		if (mapContainerEl) {
+			mapObserver = new IntersectionObserver((entries) => {
+				if (entries.some(e => e.isIntersecting)) {
+					shouldLoadMap = true;
+					mapObserver?.disconnect();
+				}
+			}, { rootMargin: '350px 0px' });
+			mapObserver.observe(mapContainerEl);
+		}
+
 		// Coba mulai musik secara otomatis jika browser mengizinkan autoplay
 		if (jingleAudio) {
 			jingleAudio.volume = 0.65;
@@ -391,8 +411,12 @@
 		}
 
 		const handleKeydown = (e: KeyboardEvent) => {
-			if (e.key === 'Escape' && showWelcomeModal) {
-				handleEnterMuted();
+			if (e.key === 'Escape') {
+				if (activePosterModal) {
+					activePosterModal = null;
+				} else if (showWelcomeModal) {
+					handleEnterMuted();
+				}
 			}
 		};
 		window.addEventListener('keydown', handleKeydown);
@@ -400,6 +424,7 @@
 		return () => {
 			observer.disconnect();
 			sectionObserver.disconnect();
+			mapObserver?.disconnect();
 			window.removeEventListener('keydown', handleKeydown);
 			if (jingleAudio) {
 				jingleAudio.pause();
@@ -418,54 +443,26 @@
 	<meta property="og:title" content="Toko Aneka Rasa 99 Poris | Makanan Khas Bangka & Agen Kerupuk Mentah" />
 	<meta property="og:description" content="Pusat Grosir & Eceran Kemplang Panggang, Getas Tenggiri, Terasi Super, dan Aneka Kerupuk Mentah Siap Kirim Seluruh Indonesia!" />
 	<meta property="og:image" content="https://tokoanekarasa99.my.id/images/banners/poster-khas-bangka.jpg" />
-	<link rel="preload" as="image" href="/images/mascot-aneka-rasa-99.webp" type="image/webp" fetchpriority="high" />
-	<link rel="preload" as="image" href="/images/banners/poster-khas-bangka.webp" type="image/webp" fetchpriority="high" />
-	<link rel="preconnect" href="https://fonts.googleapis.com" />
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
-	<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+	<link rel="preload" as="image" href={mascotWebp} type="image/webp" fetchpriority="high" />
+	<link rel="preload" as="image" href={posterKhasBangkaWebp} type="image/webp" fetchpriority="high" />
+	<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" />
+	<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload={(e) => { (e.currentTarget as HTMLLinkElement).media = 'all'; }} />
+	<noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
 	{@html `<script type="application/ld+json">{"@context":"https://schema.org","@type":["Store","LocalBusiness"],"name":"Toko Aneka Rasa 99","url":"https://tokoanekarasa99.my.id","logo":"https://tokoanekarasa99.my.id/logo.png","image":"https://tokoanekarasa99.my.id/logo.png","telephone":"+6281387109586","address":{"@type":"PostalAddress","streetAddress":"Perumahan Poris Indah Blok B 11 No. 1, RT 001/RW 005, Kel. Cipondoh Indah","addressLocality":"Kota Tangerang","addressRegion":"Banten","postalCode":"15148","addressCountry":"ID"},"geo":{"@type":"GeoCoordinates","latitude":-6.1783,"longitude":106.6713},"openingHoursSpecification":[{"@type":"OpeningHoursSpecification","dayOfWeek":["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],"opens":"07:30","closes":"21:30"}],"aggregateRating":{"@type":"AggregateRating","ratingValue":"4.9","reviewCount":"128"}}<\/script>`}
 </svelte:head>
 
 <style>
-	@keyframes float-subtle {
-		0%, 100% { transform: translateY(0px); }
-		50% { transform: translateY(-8px); }
-	}
-	@keyframes float-delayed {
-		0%, 100% { transform: translateY(0px) rotate(0deg); }
-		50% { transform: translateY(-6px) rotate(1deg); }
-	}
-	@keyframes shimmer-sweep {
-		0% { transform: translateX(-150%) skewX(-20deg); }
-		100% { transform: translateX(250%) skewX(-20deg); }
-	}
-	.animate-float {
-		animation: float-subtle 4s ease-in-out infinite;
-	}
-	.animate-float-delayed {
-		animation: float-delayed 4.5s ease-in-out infinite 1.5s;
-	}
-	.shimmer-btn {
-		position: relative;
-		overflow: hidden;
-	}
-	.shimmer-btn::after {
-		content: '';
-		position: absolute;
-		top: 0;
-		left: 0;
-		width: 40%;
-		height: 100%;
-		background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
-		animation: shimmer-sweep 3.5s infinite;
+	/* Skip offscreen section layout/paint on initial load for ultra-fast mobile rendering */
+	.cv-auto {
+		content-visibility: auto;
+		contain-intrinsic-size: auto 600px;
 	}
 
 	/* Scroll Reveal Animations */
 	:global(.reveal-on-scroll) {
 		opacity: 0;
-		transform: translateY(30px);
-		transition: opacity 0.8s ease-out, transform 0.8s ease-out;
-		will-change: opacity, transform;
+		transform: translateY(24px);
+		transition: opacity 0.6s ease-out, transform 0.6s ease-out;
 	}
 	:global(.reveal-on-scroll.is-revealed) {
 		opacity: 1;
@@ -473,10 +470,10 @@
 	}
 
 	/* Sequential Delays for Grid items */
-	:global(.delay-1) { transition-delay: 100ms; }
-	:global(.delay-2) { transition-delay: 200ms; }
-	:global(.delay-3) { transition-delay: 300ms; }
-	:global(.delay-4) { transition-delay: 400ms; }
+	:global(.delay-1) { transition-delay: 80ms; }
+	:global(.delay-2) { transition-delay: 160ms; }
+	:global(.delay-3) { transition-delay: 240ms; }
+	:global(.delay-4) { transition-delay: 320ms; }
 
 	/* Infinite Marquee Animation */
 	@keyframes marquee {
@@ -493,11 +490,11 @@
 	}
 
 	/* Shimmer Sweep Effect */
-	:global(.shimmer-btn) {
+	.shimmer-btn {
 		position: relative;
 		overflow: hidden;
 	}
-	:global(.shimmer-btn::after) {
+	.shimmer-btn::after {
 		content: "";
 		position: absolute;
 		top: -50%;
@@ -507,7 +504,7 @@
 		background: linear-gradient(
 			to right,
 			rgba(255, 255, 255, 0) 0%,
-			rgba(255, 255, 255, 0.4) 50%,
+			rgba(255, 255, 255, 0.35) 50%,
 			rgba(255, 255, 255, 0) 100%
 		);
 		transform: rotate(30deg) translateX(-150%);
@@ -516,18 +513,6 @@
 	@keyframes shimmer {
 		0%, 60% { transform: rotate(30deg) translateX(-150%); }
 		100% { transform: rotate(30deg) translateX(150%); }
-	}
-
-	/* Breathing Glow */
-	@keyframes breathe {
-		0%, 100% { transform: scale(1); opacity: 0.4; }
-		50% { transform: scale(1.15); opacity: 0.7; }
-	}
-	.animate-breathe {
-		animation: breathe 8s ease-in-out infinite;
-	}
-	.animate-breathe-delayed {
-		animation: breathe 8s ease-in-out infinite 4s;
 	}
 
 	/* Welcome Modal Entrance & Audio Equalizer */
@@ -563,13 +548,13 @@
 	<audio
 		bind:this={jingleAudio}
 		loop
-		preload="auto"
+		preload="metadata"
 		playsinline
 		onplay={() => (isJinglePlaying = true)}
 		onpause={() => (isJinglePlaying = false)}
 	>
-		<source src="/audio/jingle-aneka-rasa-99.m4a" type="audio/mp4" />
-		<source src="/audio/jingle-aneka-rasa-99.mp3" type="audio/mpeg" />
+		<source src={jingleM4a} type="audio/mp4" />
+		<source src={jingleMp3} type="audio/mpeg" />
 	</audio>
 
 	<!-- ===== WELCOME MODAL (PERMULAAN WEBSITE + MULAI MUSIK) ===== -->
@@ -603,17 +588,15 @@
 
 					<!-- Karakter Maskot (Mahkota menonjol keluar di atas, bagian bawah terpotong rapi di bingkai) -->
 					<div class="absolute inset-x-0 -top-5 bottom-[5px] overflow-hidden rounded-b-[13px] flex items-start justify-center pointer-events-none">
-						<picture class="w-[96%] sm:w-[98%] block">
-							<source srcset="/images/mascot-aneka-rasa-99.webp" type="image/webp" />
-							<img
-								src="/images/mascot-aneka-rasa-99.png"
-								alt="Maskot Toko Aneka Rasa 99"
-								class="w-full h-auto object-contain drop-shadow-[0_10px_18px_rgba(25,4,8,0.45)]"
-								width="441"
-								height="760"
-								fetchpriority="high"
-							/>
-						</picture>
+						<img
+							src={mascotWebp}
+							alt="Maskot Toko Aneka Rasa 99"
+							class="w-[96%] sm:w-[98%] h-auto object-contain drop-shadow-[0_10px_18px_rgba(25,4,8,0.45)]"
+							width="340"
+							height="587"
+							fetchpriority="high"
+							decoding="async"
+						/>
 					</div>
 				</div>
 
@@ -684,20 +667,27 @@
 	<!-- ===== LIGHTBOX MODAL FOR POSTERS ===== -->
 	{#if activePosterModal}
 	<div
-		class="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
-		onclick={() => activePosterModal = null}
+		class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4"
 		role="dialog"
 		aria-modal="true"
+		aria-label="Perbesar Poster Toko Aneka Rasa 99"
 	>
-		<div class="relative max-w-3xl max-h-[90vh] bg-slate-950 rounded-2xl overflow-hidden shadow-2xl p-2 border border-slate-700" onclick={(e) => e.stopPropagation()}>
+		<button
+			type="button"
+			onclick={() => activePosterModal = null}
+			class="fixed inset-0 w-full h-full cursor-default border-none bg-transparent p-0"
+			aria-label="Tutup Banner"
+		></button>
+		<div class="relative z-10 max-w-3xl max-h-[90vh] bg-slate-950 rounded-2xl overflow-hidden shadow-2xl p-2 border border-slate-700">
 			<button
+				type="button"
 				onclick={() => activePosterModal = null}
 				class="absolute top-4 right-4 z-10 bg-slate-900/80 hover:bg-red-600 text-white w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer shadow-lg"
 				aria-label="Tutup Banner"
 			>
 				✕
 			</button>
-			<img src={activePosterModal} alt="Poster Toko Aneka Rasa 99" class="max-h-[82vh] w-auto mx-auto rounded-xl object-contain" />
+			<img src={activePosterModal} alt="Poster Toko Aneka Rasa 99" class="max-h-[82vh] w-auto mx-auto rounded-xl object-contain" decoding="async" />
 			<div class="p-3 text-center">
 				<a
 					href="https://wa.me/{WA_PHONE}?text={encodeURIComponent('Halo Toko Aneka Rasa 99, saya tertarik dengan produk di poster ini. Mau tanya info stok dan harganya:')}"
@@ -750,7 +740,7 @@
 		<div class="overflow-y-auto flex-1 px-4 py-3 divide-y divide-slate-100">
 			{#each cart as item}
 			<div class="flex items-center gap-3 py-3">
-				<img src={item.image} alt={item.name} class="w-12 h-12 rounded-xl object-cover border border-amber-100 shadow-2xs shrink-0" />
+				<img src={item.image} alt={item.name} width="48" height="48" loading="lazy" decoding="async" class="w-12 h-12 rounded-xl object-cover border border-amber-100 shadow-2xs shrink-0" />
 				<div class="flex-1 min-w-0">
 					<p class="font-bold text-xs sm:text-sm text-slate-900 truncate">{item.name}</p>
 					<p class="text-[11px] text-slate-500 font-medium">Rp {formatCurrency(item.price)} / {item.weight}</p>
@@ -797,10 +787,7 @@
 				<!-- Brand Identity -->
 				<a href="/" class="flex items-center gap-3 group min-w-0">
 					<div class="relative shrink-0">
-						<picture>
-							<source srcset="/logo.webp" type="image/webp" />
-							<img src="/logo.png" alt="Logo Toko Aneka Rasa 99" class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover border-2 border-amber-400/80 shadow-xs group-hover:scale-105 transition-transform" width="48" height="48" />
-						</picture>
+						<img src={logoWebp} alt="Logo Toko Aneka Rasa 99" class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover border-2 border-amber-400/80 shadow-xs group-hover:scale-105 transition-transform" width="48" height="48" decoding="async" />
 						<span class="absolute -bottom-0.5 -right-0.5 bg-red-600 text-[9px] font-black text-white px-1 rounded-full">99</span>
 					</div>
 					<div class="min-w-0">
@@ -838,7 +825,7 @@
 						rel="noopener noreferrer"
 						class="hidden sm:inline-flex items-center gap-2 bg-[#EE4D2D] hover:bg-[#d73211] text-white px-4 lg:px-5 py-2.5 rounded-xl text-xs lg:text-sm font-extrabold shadow-md shadow-orange-600/25 hover:shadow-lg hover:shadow-orange-600/35 transition-all cursor-pointer active:scale-95"
 					>
-						<img src="/shopee-icon.webp" class="w-5 h-5 object-contain rounded-sm" alt="Shopee" />
+						<img src={shopeeIconWebp} width="20" height="20" decoding="async" class="w-5 h-5 object-contain rounded-sm" alt="Shopee" />
 						<span>Toko Shopee</span>
 					</a>
 
@@ -878,7 +865,7 @@
 						rel="noopener noreferrer"
 						class="w-full bg-[#EE4D2D] text-white text-center py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 shadow"
 					>
-						<img src="/shopee-icon.webp" class="w-4 h-4 object-contain rounded-sm" alt="Shopee" />
+						<img src={shopeeIconWebp} width="16" height="16" loading="lazy" decoding="async" class="w-4 h-4 object-contain rounded-sm" alt="Shopee" />
 						<span>Buka Toko Shopee</span>
 					</a>
 					<a
@@ -897,9 +884,9 @@
 
 	<!-- ===== 1. HERO SECTION (DYNAMIC & EMOTIONAL REDESIGN) ===== -->
 	<section id="hero" class="relative pt-10 pb-16 sm:pt-14 sm:pb-20 md:pt-20 md:pb-24 overflow-hidden isolate bg-gradient-to-b from-[#FFF5EC] via-[#FFFDF9] to-[#FCFAF6]">
-		<!-- Decorative Ambient Glows -->
-		<div class="absolute -top-24 -left-20 w-96 h-96 bg-red-200/40 rounded-full blur-3xl pointer-events-none -z-10 animate-breathe"></div>
-		<div class="absolute top-1/2 -right-24 w-96 h-96 bg-amber-200/40 rounded-full blur-3xl pointer-events-none -z-10 animate-breathe-delayed"></div>
+		<!-- Lightweight GPU-free Radial Ambient Glows -->
+		<div class="absolute -top-24 -left-20 w-96 h-96 rounded-full pointer-events-none -z-10" style="background: radial-gradient(circle, rgba(254,202,202,0.45) 0%, rgba(254,202,202,0) 70%);"></div>
+		<div class="absolute top-1/2 -right-24 w-96 h-96 rounded-full pointer-events-none -z-10" style="background: radial-gradient(circle, rgba(253,230,138,0.45) 0%, rgba(253,230,138,0) 70%);"></div>
 
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
@@ -944,7 +931,7 @@
 								rel="noopener noreferrer"
 								class="shimmer-btn bg-[#EE4D2D] hover:bg-[#d73211] text-white font-black text-xs sm:text-sm px-2 py-3 sm:px-6 sm:py-3.5 rounded-xl shadow-lg shadow-orange-600/30 hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0 transition-all flex flex-col sm:flex-row items-center justify-center gap-1.5 group cursor-pointer text-center"
 							>
-								<img src="/shopee-icon.webp" class="w-6 h-6 sm:w-5 sm:h-5 object-contain rounded-sm shadow-sm" alt="Shopee" />
+								<img src={shopeeIconWebp} width="24" height="24" decoding="async" class="w-6 h-6 sm:w-5 sm:h-5 object-contain rounded-sm shadow-sm" alt="Shopee" />
 								<span>Toko Shopee</span>
 							</a>
 						</div>
@@ -987,24 +974,21 @@
 						<!-- Outer Warm Glow Card -->
 						<div
 							class="rounded-3xl overflow-hidden shadow-2xl border-4 border-white bg-slate-900 aspect-square relative cursor-pointer"
-							onclick={() => activePosterModal = '/images/banners/poster-khas-bangka.jpg'}
+							onclick={() => activePosterModal = posterKhasBangkaWebp}
 							role="button"
 							tabindex="0"
-							onkeydown={(e) => e.key === 'Enter' && (activePosterModal = '/images/banners/poster-khas-bangka.jpg')}
+							onkeydown={(e) => e.key === 'Enter' && (activePosterModal = posterKhasBangkaWebp)}
 							title="Klik untuk perbesar banner"
 						>
-							<picture class="w-full h-full block">
-								<source srcset="/images/banners/poster-khas-bangka.webp" type="image/webp" />
-								<img
-									src="/images/banners/poster-khas-bangka.jpg"
-									alt="Katalog Makanan Khas Bangka Toko Aneka Rasa 99"
-									class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-									width="959"
-									height="1024"
-									fetchpriority="high"
-									decoding="async"
-								/>
-							</picture>
+							<img
+								src={posterKhasBangkaWebp}
+								alt="Katalog Makanan Khas Bangka Toko Aneka Rasa 99"
+								class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+								width="680"
+								height="726"
+								fetchpriority="high"
+								decoding="async"
+							/>
 							<div class="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent opacity-80 group-hover:opacity-90 transition-opacity"></div>
 							
 							<div class="absolute bottom-4 inset-x-4 flex items-center justify-between text-white">
@@ -1040,7 +1024,7 @@
 	</div>
 
 	<!-- ===== 2. TRUST STATS STRIP ===== -->
-	<section class="border-y border-slate-200/80 bg-white py-8 sm:py-10">
+	<section class="cv-auto border-y border-slate-200/80 bg-white py-8 sm:py-10">
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="grid grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8 text-center divide-x-0 lg:divide-x divide-slate-100 reveal-on-scroll delay-1">
 				<div class="space-y-1">
@@ -1067,10 +1051,10 @@
 	</section>
 
 	<!-- ===== 3. AGEN KERUPUK MENTAH SHOWCASE (PUSAT GROSIR & ECERAN) ===== -->
-	<section class="py-14 sm:py-20 bg-gradient-to-b from-[#FCFAF6] via-amber-50/30 to-white relative overflow-hidden border-b border-slate-200/70">
-		<!-- Subtle Luxury Background Elements -->
-		<div class="absolute -top-24 -right-24 w-96 h-96 bg-amber-200/20 rounded-full blur-3xl pointer-events-none"></div>
-		<div class="absolute -bottom-24 -left-24 w-96 h-96 bg-red-200/20 rounded-full blur-3xl pointer-events-none"></div>
+	<section class="cv-auto py-14 sm:py-20 bg-gradient-to-b from-[#FCFAF6] via-amber-50/30 to-white relative overflow-hidden border-b border-slate-200/70">
+		<!-- Subtle GPU-free Radial Glows -->
+		<div class="absolute -top-24 -right-24 w-96 h-96 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(253,230,138,0.3) 0%, rgba(253,230,138,0) 70%);"></div>
+		<div class="absolute -bottom-24 -left-24 w-96 h-96 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(254,202,202,0.28) 0%, rgba(254,202,202,0) 70%);"></div>
 
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
 			<!-- Big Bold Luxury Header -->
@@ -1101,22 +1085,21 @@
 						<!-- Poster Card -->
 						<div
 							class="relative rounded-3xl overflow-hidden shadow-2xl border-4 border-white bg-slate-950 aspect-square sm:aspect-[4/3] lg:aspect-square cursor-pointer transition-transform duration-500 group-hover:scale-[1.01]"
-							onclick={() => activePosterModal = '/images/banners/poster-kerupuk-mentah.jpg'}
+							onclick={() => activePosterModal = posterKerupukMentahWebp}
 							role="button"
 							tabindex="0"
-							onkeydown={(e) => e.key === 'Enter' && (activePosterModal = '/images/banners/poster-kerupuk-mentah.jpg')}
+							onkeydown={(e) => e.key === 'Enter' && (activePosterModal = posterKerupukMentahWebp)}
 							title="Klik untuk memperbesar gambar poster agen kerupuk"
 						>
-							<picture class="w-full h-full">
-								<source srcset="/images/banners/poster-kerupuk-mentah.webp" type="image/webp" />
-								<img
-									src="/images/banners/poster-kerupuk-mentah.jpg"
-									alt="Agen Kerupuk Mentah Aneka Rasa 99 Poris"
-									class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-									loading="lazy"
-									decoding="async"
-								/>
-							</picture>
+							<img
+								src={posterKerupukMentahWebp}
+								alt="Agen Kerupuk Mentah Aneka Rasa 99 Poris"
+								class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+								width="680"
+								height="677"
+								loading="lazy"
+								decoding="async"
+							/>
 
 							<!-- Gradient Overlay for Contrast -->
 							<div class="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent opacity-70 group-hover:opacity-90 transition-opacity"></div>
@@ -1221,7 +1204,7 @@
 	</section>
 
 	<!-- ===== 4. KATALOG PRODUK DINAMIS (DENGAN FILTER CEPAT) ===== -->
-	<section id="katalog" class="py-14 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+	<section id="katalog" class="cv-auto py-14 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 		<!-- Section Header -->
 		<div class="text-center max-w-3xl mx-auto mb-8 sm:mb-12 space-y-3">
 			<h2 class="text-2xl sm:text-4xl font-black text-slate-950 tracking-tight">
@@ -1238,20 +1221,15 @@
 			<div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col overflow-hidden group">
 				<!-- Product Image Area (1:1 Aspect Ratio) -->
 				<div class="relative bg-white aspect-square w-full p-2.5 sm:p-3 overflow-hidden flex items-center justify-center border-b border-slate-50">
-					<picture class="w-full h-full flex items-center justify-center">
-						{#if product.webp}
-						<source srcset={product.webp} type="image/webp" />
-						{/if}
-						<img
-							src={product.image}
-							alt="{product.name} - Toko Aneka Rasa 99"
-							class="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500"
-							loading="lazy"
-							decoding="async"
-							width="400"
-							height="400"
-						/>
-					</picture>
+					<img
+						src={product.image}
+						alt="{product.name} - Toko Aneka Rasa 99"
+						class="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500"
+						loading="lazy"
+						decoding="async"
+						width="420"
+						height="420"
+					/>
 					<!-- Badge di pojok kiri atas warna #FFC24C -->
 					<div class="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 bg-[#FFC24C] text-slate-950 text-[10px] sm:text-xs font-black px-2 sm:px-2.5 py-0.5 rounded-full shadow-xs tracking-tight flex items-center gap-1">
 						<span>⭐</span>
@@ -1313,7 +1291,7 @@
 							class="w-8 h-8 sm:w-9 sm:h-9 bg-[#EE4D2D] hover:bg-[#d74326] text-white rounded-xl flex items-center justify-center transition shadow-2xs shrink-0 active:scale-95"
 							title="Beli di Shopee"
 						>
-							<img src="/shopee-icon.webp" alt="Shopee" class="w-4 h-4 object-contain rounded-xs" />
+							<img src={shopeeIconWebp} width="16" height="16" loading="lazy" decoding="async" alt="Shopee" class="w-4 h-4 object-contain rounded-xs" />
 						</a>
 
 						<!-- Add to Cart Button -->
@@ -1333,7 +1311,7 @@
 
 
 	<!-- ===== 6. MENGAPA KAMI (4 PILAR KEUNGGULAN) ===== -->
-	<section id="keunggulan" class="py-14 sm:py-20 bg-[#FCFAF6]">
+	<section id="keunggulan" class="cv-auto py-14 sm:py-20 bg-[#FCFAF6]">
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="text-center max-w-3xl mx-auto mb-10 sm:mb-14 space-y-3">
 				<span class="inline-block bg-amber-100 text-amber-900 text-xs font-black px-3 py-1 rounded-full">
@@ -1392,7 +1370,7 @@
 	</section>
 
 	<!-- ===== 7. CARA PESAN (3 LANGKAH MUDAH) ===== -->
-	<section class="py-14 sm:py-20 bg-white border-y border-slate-200/80">
+	<section class="cv-auto py-14 sm:py-20 bg-white border-y border-slate-200/80">
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="text-center max-w-2xl mx-auto mb-10 sm:mb-14 space-y-2">
 				<span class="text-xs font-extrabold text-red-600 uppercase tracking-widest">Praktis & Bebas Ribet</span>
@@ -1435,7 +1413,7 @@
 	</section>
 
 	<!-- ===== 8. TESTIMONI INTERAKTIF CAROUSEL ===== -->
-	<section id="testimoni" class="py-14 sm:py-20 bg-[#FCFAF6] overflow-hidden">
+	<section id="testimoni" class="cv-auto py-14 sm:py-20 bg-[#FCFAF6] overflow-hidden">
 		<div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="text-center mb-8 sm:mb-12 space-y-2">
 				<h2 class="text-2xl sm:text-4xl font-black text-slate-950">
@@ -1510,7 +1488,7 @@
 	</section>
 
 	<!-- ===== 9. LOKASI TOKO & FORM PESAN CEPAT (MINIMALIS & HUMANIS) ===== -->
-	<section id="kontak" class="py-14 sm:py-20 bg-white border-y border-slate-200/80">
+	<section id="kontak" class="cv-auto py-14 sm:py-20 bg-white border-y border-slate-200/80">
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="grid lg:grid-cols-12 gap-8 lg:gap-12">
 				<!-- Left: Lokasi Toko & Google Maps -->
@@ -1540,8 +1518,9 @@
 						</div>
 					</div>
 
-					<!-- Google Maps Embed -->
-					<div class="rounded-2xl overflow-hidden border border-slate-200 shadow-sm h-56 sm:h-64 relative">
+					<!-- Google Maps Embed (Dimuat otomatis saat mendekati layar agar halaman awal super cepat) -->
+					<div bind:this={mapContainerEl} class="rounded-2xl overflow-hidden border border-slate-200 shadow-sm h-56 sm:h-64 relative bg-slate-100">
+						{#if shouldLoadMap}
 						<iframe
 							src="https://maps.google.com/maps?q=TOKO+ANEKA+RASA+99,+Jl.+Raya+Poris+Indah,+RT.007/RW.010,+Cipondoh+Indah,+Cipondoh,+Tangerang+City,+Banten+15122&t=&z=16&ie=UTF8&iwloc=&output=embed"
 							style="border:0; width:100%; height:100%; display:block;"
@@ -1550,6 +1529,17 @@
 							referrerpolicy="no-referrer-when-downgrade"
 							title="Lokasi Toko Aneka Rasa 99 di Google Maps"
 						></iframe>
+						{:else}
+						<button
+							type="button"
+							onclick={() => (shouldLoadMap = true)}
+							class="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-600 hover:text-red-600 transition cursor-pointer p-4 text-center"
+						>
+							<MapPin class="w-7 h-7 text-red-600" />
+							<span class="text-xs font-extrabold">Muat Peta Google Maps Toko Aneka Rasa 99</span>
+							<span class="text-[11px] text-slate-500">Perumahan Poris Indah Blok B 11 No. 1, Tangerang</span>
+						</button>
+						{/if}
 					</div>
 				</div>
 
@@ -1634,7 +1624,7 @@
 	</section>
 
 	<!-- ===== 10. FAQ ACCORDION SECTION ===== -->
-	<section class="py-14 sm:py-20 bg-[#FCFAF6] border-b border-slate-200/80">
+	<section class="cv-auto py-14 sm:py-20 bg-[#FCFAF6] border-b border-slate-200/80">
 		<div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="text-center mb-10 space-y-2">
 				<h2 class="text-2xl sm:text-4xl font-black text-slate-950">Tanya Jawab Seputar Produk</h2>
@@ -1663,36 +1653,30 @@
 	</section>
 
 	<!-- ===== WIDE BANNER (CERITA KAMI REPLACEMENT) ===== -->
-	<section class="w-full bg-[#FCFAF6] pt-10">
+	<section class="cv-auto w-full bg-[#FCFAF6] pt-10">
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
 			<div class="rounded-3xl overflow-hidden shadow-2xl relative w-full reveal-on-scroll">
-				<picture class="w-full h-auto block">
-					<source srcset="/images/banner-toko.webp" type="image/webp" />
-					<img
-						src="/images/banner-toko.png"
-						alt="Toko Aneka Rasa 99"
-						class="w-full h-auto object-cover max-h-[400px]"
-						loading="lazy"
-						decoding="async"
-						width="970"
-						height="355"
-					/>
-				</picture>
+				<img
+					src={bannerTokoWebp}
+					alt="Toko Aneka Rasa 99"
+					class="w-full h-auto object-cover max-h-[400px]"
+					loading="lazy"
+					decoding="async"
+					width="880"
+					height="322"
+				/>
 			</div>
 		</div>
 	</section>
 
 	<!-- ===== 11. FOOTER (Opsi 2: Ceria & Bikin Lapar) ===== -->
-	<footer class="bg-[#A6192E] text-[#FFF7E8] pt-10 pb-16">
+	<footer class="cv-auto bg-[#A6192E] text-[#FFF7E8] pt-10 pb-16">
 		<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 			<div class="grid grid-cols-1 md:grid-cols-4 gap-8 pb-10 border-b border-[#FFF7E8]/15">
 				<!-- Brand Col -->
 				<div class="md:col-span-2 space-y-4">
 					<div class="flex items-center gap-3">
-						<picture class="shrink-0">
-							<source srcset="/logo.webp" type="image/webp" />
-							<img src="/logo.png" alt="Toko Aneka Rasa 99" class="w-12 h-12 rounded-full object-cover border-2 border-[#FFC24C] shadow-md" width="48" height="48" loading="lazy" decoding="async" />
-						</picture>
+						<img src={logoWebp} alt="Toko Aneka Rasa 99" class="w-12 h-12 rounded-full object-cover border-2 border-[#FFC24C] shadow-md shrink-0" width="48" height="48" loading="lazy" decoding="async" />
 						<div>
 							<p class="text-[#FFF7E8] font-black text-lg tracking-tight">Toko Aneka Rasa 99 Poris</p>
 							<p class="text-xs text-[#FFC24C] font-bold">Pusat Makanan Khas Bangka & Agen Kerupuk Mentah</p>
@@ -1718,7 +1702,7 @@
 							rel="noopener noreferrer"
 							class="inline-flex items-center gap-1.5 bg-[#EE4D2D] hover:bg-[#d73211] text-white text-xs font-black px-4 py-2.5 rounded-xl transition shadow-md shadow-black/20 active:scale-95"
 						>
-							<img src="/shopee-icon.webp" class="w-3.5 h-3.5 object-contain rounded-xs" alt="Shopee" />
+							<img src={shopeeIconWebp} width="14" height="14" loading="lazy" decoding="async" class="w-3.5 h-3.5 object-contain rounded-xs" alt="Shopee" />
 							Toko Shopee
 						</a>
 					</div>

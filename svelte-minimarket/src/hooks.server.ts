@@ -51,6 +51,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 		}
 	}
 
-	// Lanjutkan request
-	return resolve(event);
+	// Lanjutkan request dan tambahkan header keamanan ringan
+	const response = await resolve(event);
+	response.headers.set('X-Content-Type-Options', 'nosniff');
+	return response;
 };
