@@ -24,7 +24,7 @@
 	import imgKerupukTenggiri from '$lib/assets/images/products/kerupuk-mentah-tenggiri.webp';
 	import imgKerupukBawang from '$lib/assets/images/products/kerupuk-bawang-mentah.webp';
 	import jingleM4a from '$lib/assets/audio/jingle-aneka-rasa-99.m4a';
-	import jingleMp3 from '$lib/assets/audio/jingle-aneka-rasa-99.mp3';
+	import jingleOgg from '$lib/assets/audio/jingle-aneka-rasa-99.ogg';
 
 	const WA_PHONE = '6281387109586';
 	const STORE_NAME = 'Toko Aneka Rasa 99';
@@ -45,7 +45,7 @@
 	async function startJingle() {
 		if (!jingleAudio) return;
 		try {
-			jingleAudio.volume = 0.65;
+			jingleAudio.volume = 1.0;
 			jingleAudio.muted = false;
 			if (jingleAudio.paused) {
 				await jingleAudio.play();
@@ -398,7 +398,7 @@
 
 		// Coba mulai musik secara otomatis jika browser mengizinkan autoplay
 		if (jingleAudio) {
-			jingleAudio.volume = 0.65;
+			jingleAudio.volume = 1.0;
 			jingleAudio.play()
 				.then(() => {
 					isJinglePlaying = true;
@@ -544,7 +544,7 @@
 
 <div class="min-h-screen bg-[#FCFAF6] text-slate-800 font-sans selection:bg-red-500 selection:text-white relative overflow-x-clip w-full">
 
-	<!-- ===== JINGLE AUDIO PLAYER (22s–40s SEAMLESS LOOP) ===== -->
+	<!-- ===== JINGLE AUDIO PLAYER (2x BOOSTED SEAMLESS LOOP) ===== -->
 	<audio
 		bind:this={jingleAudio}
 		loop
@@ -554,7 +554,7 @@
 		onpause={() => (isJinglePlaying = false)}
 	>
 		<source src={jingleM4a} type="audio/mp4" />
-		<source src={jingleMp3} type="audio/mpeg" />
+		<source src={jingleOgg} type="audio/ogg" />
 	</audio>
 
 	<!-- ===== WELCOME MODAL (PERMULAAN WEBSITE + MULAI MUSIK) ===== -->
