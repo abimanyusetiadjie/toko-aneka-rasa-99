@@ -544,7 +544,7 @@
 
 <div class="min-h-screen bg-[#FCFAF6] text-slate-800 font-sans selection:bg-red-500 selection:text-white relative overflow-x-clip w-full">
 
-	<!-- ===== JINGLE AUDIO PLAYER (2x BOOSTED SEAMLESS LOOP) ===== -->
+	<!-- ===== JINGLE AUDIO PLAYER (NORMAL VOLUME SEAMLESS LOOP) ===== -->
 	<audio
 		bind:this={jingleAudio}
 		loop
