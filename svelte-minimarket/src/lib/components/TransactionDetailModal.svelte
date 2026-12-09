@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import logoWebp from '$lib/assets/logo.webp';
+	import ThermalReceipt80mm from '$lib/components/ThermalReceipt80mm.svelte';
+	import {
+		DEFAULT_RECEIPT_STORE,
+		type ThermalReceiptData
+	} from '$lib/services/receipt-print';
 	import {
 		X,
 		Printer,
@@ -35,6 +40,40 @@
 	let isVoiding = $state(false);
 	let voidError = $state('');
 	let localPrintMode = $state<'receipt' | 'a4' | null>(null);
+	let copyPrintedAt = $state('');
+
+	let thermalReceiptPayload = $derived<ThermalReceiptData | null>(
+		detail
+			? {
+					id: detail.id,
+					receipt_number: detail.receipt_number,
+					created_at: detail.created_at,
+					cashier_name: detail.cashier_name,
+					payment_method:
+						detail.payments.length > 1
+							? 'SPLIT'
+							: detail.payments[0]?.payment_method || 'CASH',
+					payment_reference: detail.payments
+						.map((p) => p.payment_reference)
+						.filter(Boolean)
+						.join(', '),
+					items: detail.items.map((i) => ({
+						name: i.product_name,
+						qty: i.qty,
+						unit_name: i.unit_name,
+						price: i.price_per_unit,
+						subtotal: i.subtotal
+					})),
+					subtotal: detail.subtotal_amount,
+					discount: detail.discount_amount,
+					total: detail.total_amount,
+					paid_amount: detail.total_paid,
+					change_amount: detail.total_change,
+					payments: detail.payments,
+					status: detail.status
+				}
+			: null
+	);
 
 	function formatCurrency(val: number): string {
 		return new Intl.NumberFormat('id-ID', {
@@ -80,6 +119,9 @@
 	async function handlePrint(mode: 'receipt' | 'a4') {
 		if (!detail) return;
 		localPrintMode = mode;
+		if (mode === 'receipt') {
+			copyPrintedAt = new Date().toISOString();
+		}
 		onPrintModeChange(mode);
 		await tick();
 		setTimeout(() => {
@@ -407,62 +449,15 @@
 	</div>
 {/if}
 
-<!-- PRINT TARGET 1: STRUK THERMAL 80MM -->
-{#if detail && localPrintMode === 'receipt'}
-	<div id="dashboard-thermal-receipt" class="hidden print:block bg-white text-black font-mono text-[11px] leading-snug">
-		<div class="text-center border-b border-dashed border-black pb-2 mb-2">
-			<div class="font-black text-sm uppercase">TOKO ANEKA RASA 99</div>
-			<div class="text-[10px]">Oleh-Oleh Khas Bangka</div>
-			<div class="text-[9px]">Perum. Poris Indah Blok B 11 No. 1, Tangerang</div>
-			<div class="text-[9px]">Telp/WA: 0813-8710-9586</div>
-		</div>
-
-		<div class="border-b border-dashed border-black pb-1.5 mb-2 text-[10px] space-y-0.5">
-			<div class="flex justify-between"><span>No:</span><span class="font-bold">{detail.receipt_number}</span></div>
-			<div class="flex justify-between"><span>Tgl:</span><span>{formatFullWib(detail.created_at)}</span></div>
-			<div class="flex justify-between"><span>Kasir:</span><span>{detail.cashier_name}</span></div>
-			{#if detail.status === 'VOID'}
-				<div class="text-center font-black border border-black py-0.5 mt-1">*** TRANSAKSI VOID ***</div>
-			{/if}
-		</div>
-
-		<div class="border-b border-dashed border-black pb-2 mb-2 space-y-1">
-			{#each detail.items as item}
-				<div>
-					<div class="font-bold">{item.product_name}</div>
-					<div class="flex justify-between text-[10px]">
-						<span>{item.qty} {item.unit_name} x {formatCurrency(item.price_per_unit)}</span>
-						<span class="font-bold">{formatCurrency(item.subtotal)}</span>
-					</div>
-				</div>
-			{/each}
-		</div>
-
-		<div class="space-y-0.5 text-[10px] border-b border-dashed border-black pb-2 mb-2">
-			<div class="flex justify-between"><span>Subtotal:</span><span>{formatCurrency(detail.subtotal_amount)}</span></div>
-			{#if detail.discount_amount > 0}
-				<div class="flex justify-between"><span>Diskon:</span><span>-{formatCurrency(detail.discount_amount)}</span></div>
-			{/if}
-			<div class="flex justify-between font-black text-xs pt-1">
-				<span>TOTAL:</span>
-				<span>{formatCurrency(detail.total_amount)}</span>
-			</div>
-			{#each detail.payments as pay}
-				<div class="flex justify-between">
-					<span>Bayar ({pay.payment_method}):</span>
-					<span>{formatCurrency(pay.amount)}</span>
-				</div>
-			{/each}
-			<div class="flex justify-between font-bold">
-				<span>Kembalian:</span>
-				<span>{formatCurrency(detail.total_change)}</span>
-			</div>
-		</div>
-
-		<div class="text-center text-[9px] pt-1">
-			<div>Terima kasih sudah berbelanja!</div>
-			<div>tokoanekarasa99.my.id</div>
-		</div>
+<!-- PRINT TARGET 1: STRUK THERMAL 80x80MM (VERSI SALINAN / COPY) -->
+{#if thermalReceiptPayload && localPrintMode === 'receipt'}
+	<div id="dashboard-thermal-receipt" class="hidden print:block bg-white text-black">
+		<ThermalReceipt80mm
+			receipt={thermalReceiptPayload}
+			store={DEFAULT_RECEIPT_STORE}
+			isCopy={true}
+			{copyPrintedAt}
+		/>
 	</div>
 {/if}
 
@@ -549,9 +544,10 @@
 	@media print {
 		#dashboard-thermal-receipt {
 			display: block !important;
-			width: 76mm !important;
+			width: 72mm !important;
+			max-width: 72mm !important;
 			margin: 0 auto !important;
-			padding: 3mm !important;
+			padding: 2mm 0mm 4mm 0mm !important;
 			color: #000000 !important;
 			background: #ffffff !important;
 		}

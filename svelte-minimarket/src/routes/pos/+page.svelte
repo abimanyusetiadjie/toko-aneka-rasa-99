@@ -1,6 +1,14 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick } from 'svelte';
 	import logoWebp from '$lib/assets/logo.webp';
+	import ThermalReceipt80mm from '$lib/components/ThermalReceipt80mm.svelte';
+	import PosTodayReceiptsModal from '$lib/components/PosTodayReceiptsModal.svelte';
+	import {
+		DEFAULT_RECEIPT_STORE,
+		isSameWibDay,
+		type ReceiptStoreMeta,
+		type ThermalReceiptData
+	} from '$lib/services/receipt-print';
 	import {
 		cart,
 		paymentMethod,
@@ -113,9 +121,72 @@
 	let errorAdvice = $state('');
 	let showErrorModal = $state(false);
 
-	// Success / Post-Checkout State
+	// Success / Post-Checkout & Thermal Receipt 80x80mm Print State
 	let showSuccessModal = $state(false);
 	let completedTxData = $state<any>(null);
+	let receiptStoreMeta = $state<ReceiptStoreMeta>({ ...DEFAULT_RECEIPT_STORE });
+	let activeReceiptData = $state<ThermalReceiptData | null>(null);
+	let isReceiptCopy = $state(false);
+	let receiptCopyPrintedAt = $state('');
+	let isPrintingReceipt = $state(false);
+
+	// Modal Riwayat Struk Hari Ini (Reset Otomatis 00:00 WIB)
+	let showTodayReceiptsModal = $state(false);
+	let isLoadingTodayReceipts = $state(false);
+	let todayReceiptsError = $state('');
+	let todayReceiptsList = $state<ThermalReceiptData[]>([]);
+	let localSessionReceipts = $state<ThermalReceiptData[]>([]);
+
+	async function fetchTodayReceipts() {
+		isLoadingTodayReceipts = true;
+		todayReceiptsError = '';
+		try {
+			const res = await fetch('/api/pos/receipts/today', { cache: 'no-store' });
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				throw new Error(payload?.message || 'Gagal mengambil riwayat struk hari ini.');
+			}
+			if (payload?.store) {
+				receiptStoreMeta = payload.store;
+			}
+			const serverList: ThermalReceiptData[] = Array.isArray(payload?.receipts) ? payload.receipts : [];
+			const seen = new Set(serverList.map((r) => r.receipt_number));
+			const extraLocal = localSessionReceipts.filter(
+				(r) => isSameWibDay(r.created_at) && !seen.has(r.receipt_number)
+			);
+			todayReceiptsList = [...extraLocal, ...serverList].sort(
+				(a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+			);
+		} catch (err: any) {
+			todayReceiptsError = err?.message || 'Gagal memuat riwayat struk hari ini.';
+			todayReceiptsList = localSessionReceipts.filter((r) => isSameWibDay(r.created_at));
+		} finally {
+			isLoadingTodayReceipts = false;
+		}
+	}
+
+	function openTodayReceiptsModal() {
+		showTodayReceiptsModal = true;
+		fetchTodayReceipts();
+	}
+
+	async function triggerReceiptPrint(receipt: ThermalReceiptData | null, copy: boolean) {
+		if (!receipt) return;
+		isPrintingClosing = false;
+		activeReceiptData = receipt;
+		isReceiptCopy = copy;
+		receiptCopyPrintedAt = copy ? new Date().toISOString() : '';
+		isPrintingReceipt = true;
+		await tick();
+		setTimeout(() => {
+			try {
+				window.print();
+			} catch {}
+			setTimeout(() => {
+				isPrintingReceipt = false;
+			}, 900);
+		}, 120);
+	}
 
 	// Member State
 	let memberPhoneInput = $state('');
@@ -1218,11 +1289,48 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			is_offline_sync: !$isOnline
 		};
 
+		const txCreatedAt = payload.client_timestamp;
+		const txTotalDiscount = pointDiscountAmount + $discount + manualDiscountAmount;
+		const txPaidTotal = paymentsList.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
+		const txChangeTotal = paymentsList.reduce((sum: number, p: any) => sum + Number(p.change_given || 0), 0);
+		const txMethodLabel = paymentsList.length > 1 ? 'SPLIT' : String(paymentsList[0]?.payment_method || $paymentMethod || 'CASH').toUpperCase();
+		const txRefSummary = paymentsList
+			.map((p: any) => String(p.payment_reference || '').trim())
+			.filter(Boolean)
+			.join(', ');
+
 		receiptItems = $cart.map((item) => ({
 			name: item.name,
 			qty: item.qty,
 			price: item.price
 		}));
+
+		const buildReceiptSnapshot = (receiptNo: string): ThermalReceiptData => ({
+			receipt_number: receiptNo,
+			created_at: txCreatedAt,
+			cashier_name: cashierName,
+			payment_method: txMethodLabel,
+			payment_reference: txRefSummary,
+			items: receiptItems.map((i) => ({
+				name: i.name,
+				qty: i.qty,
+				unit_name: 'Pcs',
+				price: i.price,
+				subtotal: i.qty * i.price
+			})),
+			subtotal: $subtotal,
+			discount: txTotalDiscount,
+			total: finalPayTotal,
+			paid_amount: txPaidTotal,
+			change_amount: txChangeTotal,
+			payments: paymentsList.map((p: any) => ({
+				payment_method: String(p.payment_method || 'CASH').toUpperCase(),
+				amount: Number(p.amount || 0),
+				payment_reference: String(p.payment_reference || '').trim(),
+				change_given: Number(p.change_given || 0)
+			})),
+			status: 'COMPLETED'
+		});
 
 		try {
 			if (!$isOnline) {
@@ -1236,20 +1344,24 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 					offlineReceipt
 				);
 
+				const offlineSnapshot = buildReceiptSnapshot(offlineReceipt);
+				localSessionReceipts = [offlineSnapshot, ...localSessionReceipts];
 				completedTxData = {
 					receiptNumber: offlineReceipt,
+					paymentMethod: txMethodLabel,
 					items: receiptItems,
 					subtotal: $subtotal,
-					discount: pointDiscountAmount + $discount + manualDiscountAmount,
+					discount: txTotalDiscount,
 					total: finalPayTotal,
 					ppn: $totalPPN,
-					paidAmount: $paymentMethod === 'CASH' ? $amountPaid || finalPayTotal : finalPayTotal,
-					changeAmount: $paymentMethod === 'CASH' ? Math.max(0, ($amountPaid || 0) - finalPayTotal) : 0
+					paidAmount: txPaidTotal,
+					changeAmount: txChangeTotal,
+					receipt: offlineSnapshot
 				};
 				recordCompletedTransaction({
 					receiptNumber: offlineReceipt,
 					total: finalPayTotal,
-					paymentMethod: $paymentMethod,
+					paymentMethod: txMethodLabel,
 					cashAmount: $paymentMethod === 'CASH' ? finalPayTotal : (showSplitModal ? splitCashAmount : 0),
 					qrisAmount: $paymentMethod === 'QRIS' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'QRIS' ? splitNonCashAmount : 0),
 					transferAmount: $paymentMethod === 'DEBIT' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'DEBIT' ? splitNonCashAmount : 0),
@@ -1258,14 +1370,13 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				addAppNotification({
 					type: 'TRANSACTION',
 					title: 'Transaksi Kasir Berhasil',
-					message: `No: ${offlineReceipt} sebesar ${formatCurrency(finalPayTotal)} (${$paymentMethod})`,
+					message: `No: ${offlineReceipt} sebesar ${formatCurrency(finalPayTotal)} (${txMethodLabel})`,
 					receiptNumber: offlineReceipt,
 					amount: finalPayTotal
 				});
+				resetCart();
 				showSuccessModal = true;
-				setTimeout(() => {
-					window.print();
-				}, 100);
+				triggerReceiptPrint(offlineSnapshot, false);
 				return;
 			}
 
@@ -1297,21 +1408,25 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				data.receipt_number
 			);
 
-			// Siapkan data struk kasir & cetak otomatis ke thermal printer
+			// Siapkan snapshot struk lengkap SEBELUM resetCart agar metode/pembayaran tetap akurat
+			const receiptSnapshot = buildReceiptSnapshot(data.receipt_number);
+			localSessionReceipts = [receiptSnapshot, ...localSessionReceipts];
 			completedTxData = {
 				receiptNumber: data.receipt_number,
+				paymentMethod: txMethodLabel,
 				items: receiptItems,
 				subtotal: $subtotal,
-				discount: pointDiscountAmount + $discount + manualDiscountAmount,
+				discount: txTotalDiscount,
 				total: finalPayTotal,
 				ppn: $totalPPN,
-				paidAmount: $paymentMethod === 'CASH' ? $amountPaid || finalPayTotal : finalPayTotal,
-				changeAmount: $paymentMethod === 'CASH' ? Math.max(0, ($amountPaid || 0) - finalPayTotal) : 0
+				paidAmount: txPaidTotal,
+				changeAmount: txChangeTotal,
+				receipt: receiptSnapshot
 			};
 			recordCompletedTransaction({
 				receiptNumber: data.receipt_number,
 				total: finalPayTotal,
-				paymentMethod: $paymentMethod,
+				paymentMethod: txMethodLabel,
 				cashAmount: $paymentMethod === 'CASH' ? finalPayTotal : (showSplitModal ? splitCashAmount : 0),
 				qrisAmount: $paymentMethod === 'QRIS' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'QRIS' ? splitNonCashAmount : 0),
 				transferAmount: $paymentMethod === 'DEBIT' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'DEBIT' ? splitNonCashAmount : 0),
@@ -1320,7 +1435,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			addAppNotification({
 				type: 'TRANSACTION',
 				title: 'Transaksi Kasir Berhasil',
-				message: `No: ${data.receipt_number} sebesar ${formatCurrency(finalPayTotal)} (${$paymentMethod})`,
+				message: `No: ${data.receipt_number} sebesar ${formatCurrency(finalPayTotal)} (${txMethodLabel})`,
 				receiptNumber: data.receipt_number,
 				amount: finalPayTotal
 			});
@@ -1329,9 +1444,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			resetCart();
 
 			showSuccessModal = true;
-			setTimeout(() => {
-				try { window.print(); } catch {}
-			}, 100);
+			triggerReceiptPrint(receiptSnapshot, false);
 		} catch (err: any) {
 			displayActionableError(
 				'Transaksi Ditolak Server',
@@ -1358,6 +1471,13 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 	// Keyboard Shortcuts
 	function handleGlobalKeys(e: KeyboardEvent) {
+		if (showTodayReceiptsModal) {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				showTodayReceiptsModal = false;
+			}
+			return;
+		}
 		if (showSuccessModal) {
 			if (e.key === 'Enter' || e.key === 'Escape') {
 				e.preventDefault();
@@ -1409,6 +1529,21 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 	onMount(() => {
 		barcodeInput?.focus();
+
+		// Muat profil toko terbaru untuk header/info struk 80mm & siapkan listener afterprint
+		fetch('/api/pos/receipts/today', { cache: 'no-store' })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((payload) => {
+				if (payload?.store) receiptStoreMeta = payload.store;
+				if (Array.isArray(payload?.receipts)) todayReceiptsList = payload.receipts;
+			})
+			.catch(() => {});
+
+		const handleAfterPrint = () => {
+			isPrintingReceipt = false;
+			isPrintingClosing = false;
+		};
+		window.addEventListener('afterprint', handleAfterPrint);
 
 		// Muat data shift & pengeluaran dari localStorage kasir
 		if (typeof window !== 'undefined') {
@@ -1556,6 +1691,10 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				}
 			} catch {}
 		}, 15000);
+
+		return () => {
+			window.removeEventListener('afterprint', handleAfterPrint);
+		};
 	});
 
 	onDestroy(() => {
@@ -1572,7 +1711,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	onclick={handleActivity}
 />
 
-<div class="min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden flex flex-col p-2 sm:p-3 gap-2 sm:gap-2.5 bg-slate-100 text-slate-900 selection:bg-blue-600">
+<div class="pos-screen-shell min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden flex flex-col p-2 sm:p-3 gap-2 sm:gap-2.5 bg-slate-100 text-slate-900 selection:bg-blue-600 print:hidden">
 	<!-- Top Bar -->
 	<header class="pos-panel bg-white px-3 sm:px-4 py-2 flex justify-between items-center z-10 shrink-0 border border-slate-200 shadow-xs gap-2">
 		<div class="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1617,6 +1756,17 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 						{dailyExpenses.length}
 					</span>
 				{/if}
+			</button>
+
+			<!-- Tombol Struk: Riwayat Struk Hari Ini (Reset Otomatis Setiap Hari 00:00 WIB) -->
+			<button
+				type="button"
+				onclick={openTodayReceiptsModal}
+				class="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg border border-purple-200 bg-white hover:bg-purple-50 hover:border-purple-300 text-slate-900 transition-all font-bold shadow-xs cursor-pointer active:scale-95"
+				title="Riwayat Struk Hari Ini & Cetak Ulang (Copy)"
+			>
+				<Receipt class="w-4 h-4 text-purple-600 shrink-0" />
+				<span class="text-[11px] sm:text-xs font-black leading-tight text-slate-900">Struk</span>
 			</button>
 
 			<!-- Tombol 2: Tutup Kasir / Rekap Harian (Z-Report Shift) -->
@@ -2114,7 +2264,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			<div class="bg-slate-50 border border-slate-200 p-4 rounded-lg space-y-2.5 font-mono">
 				<div class="flex justify-between items-center text-xs">
 					<span class="text-slate-600">Metode Pembayaran:</span>
-					<span class="font-bold text-slate-900 uppercase">{$paymentMethod}</span>
+					<span class="font-bold text-slate-900 uppercase">{completedTxData.paymentMethod || $paymentMethod}</span>
 				</div>
 				<div class="flex justify-between items-center text-xs">
 					<span class="text-slate-600">Total Tagihan:</span>
@@ -2132,10 +2282,11 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 			<div class="flex gap-2 pt-1">
 				<button
-					onclick={() => window.print()}
+					type="button"
+					onclick={() => triggerReceiptPrint(completedTxData?.receipt || activeReceiptData, true)}
 					class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-800 py-3 rounded-lg font-bold text-xs transition-colors flex items-center justify-center gap-2 border border-slate-300 cursor-pointer"
 				>
-					<Printer class="w-4 h-4 text-slate-600" /> Cetak Ulang Struk
+					<Printer class="w-4 h-4 text-slate-600" /> Cetak Ulang Struk (Copy)
 				</button>
 				<button
 					onclick={startNewTransaction}
@@ -3309,53 +3460,28 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	{/each}
 </aside>
 
-<!-- Thermal Receipt Print Component 80mm (Standar POS Kasir Toko & Minimarket) -->
-<div id="receipt-print-area" class="hidden text-black font-mono text-xs max-w-[80mm] w-[76mm] mx-auto p-1">
-	<div class="text-center mb-2">
-		<h2 class="font-black text-base uppercase tracking-tight">{storeName}</h2>
-		<p class="text-[11px] leading-tight mt-0.5">{storeAddress}</p>
-		<p class="text-[11px] leading-tight">Telp / WA: {storePhone}</p>
-		<div class="border-b-2 border-black border-dashed my-2 pb-1.5 text-[11px] text-left">
-			<div class="flex justify-between"><span>No: {completedTxData?.receiptNumber || $lastReceiptNumber}</span><span>{new Date().toLocaleDateString('id-ID')}</span></div>
-			<div class="flex justify-between"><span>Kasir: {cashierName}</span><span>{new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB</span></div>
-		</div>
-	</div>
+<!-- Modal Riwayat Struk Hari Ini (Cetak Ulang Salinan) -->
+<PosTodayReceiptsModal
+	open={showTodayReceiptsModal}
+	loading={isLoadingTodayReceipts}
+	errorMessage={todayReceiptsError}
+	receipts={todayReceiptsList}
+	onClose={() => {
+		showTodayReceiptsModal = false;
+		barcodeInput?.focus();
+	}}
+	onRefresh={fetchTodayReceipts}
+	onPrintCopy={(rec) => triggerReceiptPrint(rec, true)}
+/>
 
-	<table class="w-full text-[11px] mb-2 border-collapse">
-		<tbody>
-			{#each (completedTxData?.items || receiptItems) as item}
-				<tr>
-					<td colspan="2" class="font-bold pt-1">{item.name}</td>
-				</tr>
-				<tr class="border-b border-black/20 border-dotted">
-					<td class="pb-1 text-slate-700">{item.qty} x {formatCurrency(item.price)}</td>
-					<td class="pb-1 text-right font-semibold">{formatCurrency(item.qty * item.price)}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-
-	<div class="border-t-2 border-black border-dashed pt-2 text-[11px] space-y-1">
-		<div class="flex justify-between"><span>Subtotal Belanja:</span><span>{formatCurrency(completedTxData?.subtotal ?? $subtotal)}</span></div>
-		{#if (completedTxData?.discount ?? (pointDiscountAmount + $discount + manualDiscountAmount)) > 0}
-			<div class="flex justify-between"><span>Diskon:</span><span>- {formatCurrency(completedTxData?.discount ?? (pointDiscountAmount + $discount + manualDiscountAmount))}</span></div>
-		{/if}
-		<div class="flex justify-between font-black text-sm pt-1.5 border-t border-black border-dotted">
-			<span>TOTAL TRANSAKSI:</span><span>{formatCurrency(completedTxData?.total ?? finalPayTotal)}</span>
-		</div>
-		<div class="flex justify-between pt-1">
-			<span>BAYAR ({$paymentMethod}):</span><span class="font-bold">{formatCurrency(completedTxData?.paidAmount ?? ($paymentMethod === 'CASH' ? $amountPaid || finalPayTotal : finalPayTotal))}</span>
-		</div>
-		{#if $paymentMethod === 'CASH'}
-			<div class="flex justify-between font-bold text-xs pt-0.5">
-				<span>KEMBALI:</span><span>{formatCurrency(completedTxData?.changeAmount ?? Math.max(0, ($amountPaid || 0) - finalPayTotal))}</span>
-			</div>
-		{/if}
-	</div>
-
-	<div class="text-center mt-4 text-[10px] space-y-0.5 border-t-2 border-black border-dashed pt-2">
-		<p class="font-bold">*** TERIMA KASIH ATAS KUNJUNGAN ANDA ***</p>
-		<p>Pusat Kemplang, Getas & Oleh-Oleh Khas Bangka</p>
-		<p class="text-[9px] text-slate-600">Barang yang dibeli tidak dapat ditukar/dikembalikan.</p>
-	</div>
+<!-- Thermal Receipt Print Component 80x80mm (Full-Width 72mm Printable Head, 1:1 Scale) -->
+<div id="receipt-print-area" class="{isPrintingReceipt || (showSuccessModal && !isPrintingClosing) ? 'is-printing' : ''} hidden">
+	{#if activeReceiptData || completedTxData?.receipt}
+		<ThermalReceipt80mm
+			receipt={(activeReceiptData || completedTxData?.receipt)!}
+			store={receiptStoreMeta}
+			isCopy={isReceiptCopy}
+			copyPrintedAt={receiptCopyPrintedAt}
+		/>
+	{/if}
 </div>
