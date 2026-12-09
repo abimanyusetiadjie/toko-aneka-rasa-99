@@ -22,6 +22,15 @@ pool.on('error', (err) => {
 });
 
 import { CATEGORIES, PRODUCTS, PRODUCT_UNITS } from './seeds/tokoanekarasa99';
+import {
+	DEFAULT_SHIPPING_PROFILE,
+	generateLabelCode,
+	normalizeShipmentItems,
+	normalizeShippingProfile,
+	type ShipmentLabel,
+	type ShipmentLabelItem,
+	type ShippingProfile
+} from '../services/shipping-label';
 
 let dbInitPromise: Promise<void> | null = null;
 
@@ -1357,5 +1366,336 @@ export function getProductForCheckout(unitId: string) {
 		stock: product.stock,
 		base_hpp: product.cost_price || product.base_hpp || 0
 	};
+}
+
+// ==========================================
+// 📦 MODUL KIRIM BARANG & LABEL KIRIM
+// (Catatan: Tidak memotong stok gudang; stok dikelola Kasir POS & Shopee)
+// ==========================================
+let shippingTablesInitialized = false;
+export let memoryShippingProfile: ShippingProfile = { ...DEFAULT_SHIPPING_PROFILE };
+export let memoryShippingLabels: ShipmentLabel[] = [];
+
+function isDbOfflineError(err: any): boolean {
+	const code = err?.code || '';
+	const msg = String(err?.message || '');
+	return (
+		code === 'ECONNREFUSED' ||
+		code === 'ENOTFOUND' ||
+		code === 'ETIMEDOUT' ||
+		code === '57P03' ||
+		msg.includes('ECONNREFUSED') ||
+		msg.includes('connect ETIMEDOUT')
+	);
+}
+
+async function ensureShippingTablesWithClient(client: any): Promise<void> {
+	if (shippingTablesInitialized) return;
+	await client.query(`
+		CREATE TABLE IF NOT EXISTS shipping_profiles (
+			id TEXT PRIMARY KEY,
+			store_name TEXT NOT NULL,
+			tagline TEXT NOT NULL,
+			sender_address TEXT NOT NULL,
+			sender_phone TEXT NOT NULL,
+			thank_you_note TEXT NOT NULL,
+			shopee_handle TEXT NOT NULL,
+			tiktok_handle TEXT NOT NULL,
+			instagram_handle TEXT NOT NULL,
+			website_url TEXT NOT NULL,
+			updated_at TIMESTAMPTZ DEFAULT NOW()
+		);
+
+		CREATE TABLE IF NOT EXISTS shipping_labels (
+			id TEXT PRIMARY KEY,
+			label_code TEXT UNIQUE NOT NULL,
+			recipient_name TEXT NOT NULL,
+			recipient_phone TEXT NOT NULL DEFAULT '',
+			recipient_address TEXT NOT NULL,
+			courier TEXT NOT NULL DEFAULT '',
+			items JSONB NOT NULL DEFAULT '[]'::jsonb,
+			notes TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT 'Kasir',
+			print_count INT NOT NULL DEFAULT 1,
+			created_at TIMESTAMPTZ DEFAULT NOW()
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_shipping_labels_created ON shipping_labels(created_at DESC);
+	`);
+
+	const d = DEFAULT_SHIPPING_PROFILE;
+	await client.query(
+		`INSERT INTO shipping_profiles (
+			id, store_name, tagline, sender_address, sender_phone,
+			thank_you_note, shopee_handle, tiktok_handle, instagram_handle, website_url
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (id) DO NOTHING`,
+		[
+			d.id,
+			d.store_name,
+			d.tagline,
+			d.sender_address,
+			d.sender_phone,
+			d.thank_you_note,
+			d.shopee_handle,
+			d.tiktok_handle,
+			d.instagram_handle,
+			d.website_url
+		]
+	);
+
+	shippingTablesInitialized = true;
+}
+
+export async function getDbShippingProfile(): Promise<ShippingProfile> {
+	try {
+		const client = await pool.connect();
+		try {
+			await ensureShippingTablesWithClient(client);
+			const res = await client.query(`SELECT * FROM shipping_profiles WHERE id = 'default' LIMIT 1`);
+			if (res.rows[0]) {
+				const profile = normalizeShippingProfile(res.rows[0]);
+				memoryShippingProfile = profile;
+				return profile;
+			}
+			return { ...DEFAULT_SHIPPING_PROFILE };
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (!isDbOfflineError(err)) throw err;
+		console.warn('[Shipping Profile GET] DB offline, menggunakan profil in-memory');
+		return { ...memoryShippingProfile };
+	}
+}
+
+export async function saveDbShippingProfile(raw: Partial<ShippingProfile>): Promise<ShippingProfile> {
+	const normalized = normalizeShippingProfile({
+		...memoryShippingProfile,
+		...raw,
+		updated_at: new Date().toISOString()
+	});
+
+	try {
+		const client = await pool.connect();
+		try {
+			await ensureShippingTablesWithClient(client);
+			await client.query(
+				`INSERT INTO shipping_profiles (
+					id, store_name, tagline, sender_address, sender_phone,
+					thank_you_note, shopee_handle, tiktok_handle, instagram_handle, website_url, updated_at
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+				ON CONFLICT (id) DO UPDATE SET
+					store_name = EXCLUDED.store_name,
+					tagline = EXCLUDED.tagline,
+					sender_address = EXCLUDED.sender_address,
+					sender_phone = EXCLUDED.sender_phone,
+					thank_you_note = EXCLUDED.thank_you_note,
+					shopee_handle = EXCLUDED.shopee_handle,
+					tiktok_handle = EXCLUDED.tiktok_handle,
+					instagram_handle = EXCLUDED.instagram_handle,
+					website_url = EXCLUDED.website_url,
+					updated_at = NOW()`,
+				[
+					'default',
+					normalized.store_name,
+					normalized.tagline,
+					normalized.sender_address,
+					normalized.sender_phone,
+					normalized.thank_you_note,
+					normalized.shopee_handle,
+					normalized.tiktok_handle,
+					normalized.instagram_handle,
+					normalized.website_url
+				]
+			);
+			memoryShippingProfile = normalized;
+			return normalized;
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (!isDbOfflineError(err)) throw err;
+		console.warn('[Shipping Profile SAVE] DB offline, tersimpan di memory saja');
+		memoryShippingProfile = normalized;
+		return normalized;
+	}
+}
+
+function mapShipmentLabelRow(row: any): ShipmentLabel {
+	let parsedItems: ShipmentLabelItem[] = [];
+	if (Array.isArray(row.items)) {
+		parsedItems = normalizeShipmentItems(row.items);
+	} else if (typeof row.items === 'string') {
+		try {
+			parsedItems = normalizeShipmentItems(JSON.parse(row.items));
+		} catch {
+			parsedItems = [];
+		}
+	}
+
+	return {
+		id: String(row.id),
+		label_code: String(row.label_code),
+		recipient_name: String(row.recipient_name),
+		recipient_phone: String(row.recipient_phone || ''),
+		recipient_address: String(row.recipient_address),
+		courier: String(row.courier || ''),
+		items: parsedItems,
+		notes: String(row.notes || ''),
+		created_by: String(row.created_by || 'Kasir'),
+		print_count: Number(row.print_count ?? 1),
+		created_at:
+			row.created_at instanceof Date
+				? row.created_at.toISOString()
+				: String(row.created_at || new Date().toISOString())
+	};
+}
+
+export async function getDbShippingLabels(search?: string): Promise<ShipmentLabel[]> {
+	const trimmed = String(search || '').trim();
+	try {
+		const client = await pool.connect();
+		try {
+			await ensureShippingTablesWithClient(client);
+			const res = trimmed
+				? await client.query(
+						`SELECT * FROM shipping_labels
+						 WHERE label_code ILIKE $1
+						    OR recipient_name ILIKE $1
+						    OR recipient_phone ILIKE $1
+						    OR recipient_address ILIKE $1
+						    OR courier ILIKE $1
+						    OR items::text ILIKE $1
+						 ORDER BY created_at DESC
+						 LIMIT 100`,
+						[`%${trimmed}%`]
+					)
+				: await client.query(
+						`SELECT * FROM shipping_labels
+						 ORDER BY created_at DESC
+						 LIMIT 100`
+					);
+			return res.rows.map(mapShipmentLabelRow);
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (!isDbOfflineError(err)) throw err;
+		console.warn('[Shipping Labels GET] DB offline, membaca riwayat in-memory');
+		if (!trimmed) return [...memoryShippingLabels];
+		const q = trimmed.toLowerCase();
+		return memoryShippingLabels.filter(
+			(lbl) =>
+				lbl.label_code.toLowerCase().includes(q) ||
+				lbl.recipient_name.toLowerCase().includes(q) ||
+				lbl.recipient_phone.toLowerCase().includes(q) ||
+				lbl.recipient_address.toLowerCase().includes(q) ||
+				lbl.courier.toLowerCase().includes(q) ||
+				lbl.items.some((i) => i.product_name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q))
+		);
+	}
+}
+
+export async function createDbShippingLabel(input: {
+	recipient_name: string;
+	recipient_phone: string;
+	recipient_address: string;
+	courier?: string;
+	items: ShipmentLabelItem[];
+	notes?: string;
+	created_by?: string;
+	initial_print_count?: number;
+}): Promise<ShipmentLabel> {
+	const now = new Date();
+	const newLabel: ShipmentLabel = {
+		id: crypto.randomUUID(),
+		label_code: generateLabelCode(now),
+		recipient_name: input.recipient_name.trim(),
+		recipient_phone: input.recipient_phone.trim(),
+		recipient_address: input.recipient_address.trim(),
+		courier: String(input.courier || '').trim(),
+		items: normalizeShipmentItems(input.items),
+		notes: String(input.notes || '').trim(),
+		created_by: String(input.created_by || 'Kasir').trim() || 'Kasir',
+		print_count: typeof input.initial_print_count === 'number' ? input.initial_print_count : 1,
+		created_at: now.toISOString()
+	};
+
+	try {
+		const client = await pool.connect();
+		try {
+			await ensureShippingTablesWithClient(client);
+			const res = await client.query(
+				`INSERT INTO shipping_labels (
+					id, label_code, recipient_name, recipient_phone, recipient_address,
+					courier, items, notes, created_by, print_count, created_at
+				) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
+				RETURNING *`,
+				[
+					newLabel.id,
+					newLabel.label_code,
+					newLabel.recipient_name,
+					newLabel.recipient_phone,
+					newLabel.recipient_address,
+					newLabel.courier,
+					JSON.stringify(newLabel.items),
+					newLabel.notes,
+					newLabel.created_by,
+					newLabel.print_count,
+					newLabel.created_at
+				]
+			);
+			const saved = mapShipmentLabelRow(res.rows[0]);
+			memoryShippingLabels.unshift(saved);
+			return saved;
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (!isDbOfflineError(err)) throw err;
+		console.warn('[Shipping Label INSERT] DB offline, tersimpan di memory saja');
+		memoryShippingLabels.unshift(newLabel);
+		return newLabel;
+	}
+}
+
+export async function incrementDbShippingLabelPrintCount(id: string): Promise<number | null> {
+	const memTarget = memoryShippingLabels.find((l) => l.id === id);
+	if (memTarget) memTarget.print_count += 1;
+
+	try {
+		const client = await pool.connect();
+		try {
+			await ensureShippingTablesWithClient(client);
+			const res = await client.query(
+				`UPDATE shipping_labels SET print_count = print_count + 1 WHERE id = $1 RETURNING print_count`,
+				[id]
+			);
+			return res.rows[0]?.print_count ? Number(res.rows[0].print_count) : null;
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (!isDbOfflineError(err)) throw err;
+		return memTarget ? memTarget.print_count : null;
+	}
+}
+
+export async function deleteDbShippingLabel(id: string): Promise<boolean> {
+	memoryShippingLabels = memoryShippingLabels.filter((l) => l.id !== id);
+	try {
+		const client = await pool.connect();
+		try {
+			await ensureShippingTablesWithClient(client);
+			await client.query(`DELETE FROM shipping_labels WHERE id = $1`, [id]);
+			return true;
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (!isDbOfflineError(err)) throw err;
+		return true;
+	}
 }
 

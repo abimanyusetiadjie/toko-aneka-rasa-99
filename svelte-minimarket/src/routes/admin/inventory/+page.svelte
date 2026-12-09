@@ -72,11 +72,11 @@
 			</a>
 
 			<a
-				href="/admin/gudang/masuk"
-				class="flex-1 sm:flex-initial bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 px-3.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
+				href="/admin/gudang/kirim"
+				class="flex-1 sm:flex-initial bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 px-3.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
 			>
-				<Truck class="w-4 h-4 text-emerald-600" />
-				<span>Penerimaan Masuk</span>
+				<Truck class="w-4 h-4 text-sky-600" />
+				<span>Kirim Barang (Label)</span>
 			</a>
 
 			<button

@@ -191,7 +191,7 @@
 							</span>
 						</div>
 						<p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
-							Pusat CRUD inventori: ubah harga barang, kelola HPP modal, pindah kategori barang, cetak label stiker barcode, restock pasokan barang masuk, dan audit mutasi stok.
+							Pusat CRUD inventori: ubah harga barang, kelola HPP modal, pindah kategori barang, cetak label stiker barcode, kirim barang & label kirim paket, serta audit mutasi stok.
 						</p>
 					</div>
 
@@ -218,14 +218,14 @@
 							<span class="text-[10px] font-mono text-slate-400 group-hover/sub:text-blue-600">Label Rak</span>
 						</a>
 						<a
-							href="/admin/gudang/masuk"
+							href="/admin/gudang/kirim"
 							class="flex items-center justify-between p-1.5 rounded-lg hover:bg-blue-50 text-slate-800 font-semibold transition-colors group/sub"
 						>
 							<span class="flex items-center gap-1.5">
-								<Truck class="w-3.5 h-3.5 text-emerald-600" />
-								<span>Penerimaan Barang Masuk</span>
+								<Truck class="w-3.5 h-3.5 text-blue-600" />
+								<span>Kirim Barang</span>
 							</span>
-							<span class="text-[10px] font-mono text-slate-400 group-hover/sub:text-blue-600">Restock PO</span>
+							<span class="text-[10px] font-mono text-slate-400 group-hover/sub:text-blue-600">Label Kirim</span>
 						</a>
 						<a
 							href="/admin/gudang/mutasi"
