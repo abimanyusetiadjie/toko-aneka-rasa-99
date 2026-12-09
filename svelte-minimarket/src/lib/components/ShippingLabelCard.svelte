@@ -19,7 +19,7 @@
 	let {
 		profile,
 		label,
-		paperFormat = '100x70',
+		paperFormat = 'a4',
 		showItems = false,
 		isPrintTarget = false
 	}: {
@@ -227,157 +227,13 @@
 		box-shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.08);
 	}
 
-	/* === PER-PAPER DIMENSIONS & TYPOGRAPHY === */
-
-	/* 1. Format 100x70mm (Landscape Box Sticker) */
-	.format-100x70 {
-		padding: 2.2mm 2.8mm;
-		gap: 1.2mm;
-	}
-	.format-100x70.is-preview-sheet {
-		min-height: 250px;
-		height: auto;
-	}
-	.format-100x70.is-print-sheet {
-		width: 96mm;
-		height: 67mm;
-		max-height: 67mm;
-		padding: 2mm 2.6mm;
-		gap: 1mm;
-		overflow: hidden;
-	}
-	.format-100x70 .lbl-logo-ring {
-		width: 9.5mm;
-		height: 9.5mm;
-	}
-	.format-100x70 .lbl-store-name {
-		font-size: 12.5pt;
-		line-height: 1;
-	}
-	.format-100x70 .lbl-tagline {
-		font-size: 7pt;
-	}
-	.format-100x70 .lbl-col-title {
-		font-size: 7.6pt;
-		margin-bottom: 0.7mm;
-	}
-	.format-100x70 .lbl-fields {
-		gap: 0.45mm;
-	}
-	.format-100x70 .lbl-field-row {
-		font-size: 6.6pt;
-		line-height: 1.2;
-	}
-	.format-100x70 .lbl-address-text {
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
-	}
-	.format-100x70 .lbl-items-strip {
-		padding: 0.7mm 1.5mm;
-		font-size: 5.8pt;
-		line-height: 1.15;
-		display: -webkit-box;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
-		-webkit-box-orient: vertical;
-		overflow: hidden;
-	}
-	.format-100x70 .lbl-thank-you {
-		font-size: 5.6pt;
-		line-height: 1.18;
-	}
-	.format-100x70 .lbl-footer-badges {
-		display: flex;
-		flex-wrap: nowrap;
-		justify-content: space-between;
-		align-items: center;
-		gap: 1.2mm;
-	}
-	.format-100x70 .lbl-badge-icon {
-		width: 12px;
-		height: 12px;
-	}
-	.format-100x70 .lbl-badge-platform {
-		font-size: 5.2pt;
-	}
-	.format-100x70 .lbl-badge-handle {
-		font-size: 4.7pt;
-		white-space: nowrap;
-	}
-
-	/* 2. Format 100x150mm (A6 Thermal Resi Portrait) */
-	.format-100x150 {
-		padding: 4mm;
-		gap: 2.8mm;
-	}
-	.format-100x150.is-preview-sheet {
-		max-width: 390px;
-		margin: 0 auto;
-		min-height: 490px;
-	}
-	.format-100x150.is-print-sheet {
-		width: 95mm;
-		height: 143mm;
-		max-height: 143mm;
-		padding: 3.5mm;
-		overflow: hidden;
-	}
-	.format-100x150 .lbl-logo-ring {
-		width: 13mm;
-		height: 13mm;
-	}
-	.format-100x150 .lbl-store-name {
-		font-size: 15pt;
-		line-height: 1.05;
-	}
-	.format-100x150 .lbl-tagline {
-		font-size: 8.5pt;
-	}
-	.format-100x150 .lbl-columns {
-		flex-direction: column;
-		gap: 2.5mm;
-	}
-	.format-100x150 .lbl-v-divider {
-		width: 100%;
-		height: 1px;
-		border-left: none;
-		border-top: 1px solid #94a3b8;
-	}
-	.format-100x150 .lbl-col-title {
-		font-size: 9.5pt;
-		margin-bottom: 1.5mm;
-	}
-	.format-100x150 .lbl-field-row {
-		font-size: 8.8pt;
-		line-height: 1.35;
-	}
-	.format-100x150 .lbl-thank-you {
-		font-size: 7.6pt;
-		line-height: 1.35;
-		padding: 0 2mm;
-	}
-	.format-100x150 .lbl-footer-badges {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 2mm 3mm;
-	}
-	.format-100x150 .lbl-badge-icon {
-		width: 18px;
-		height: 18px;
-	}
-	.format-100x150 .lbl-badge-platform {
-		font-size: 7pt;
-	}
-	.format-100x150 .lbl-badge-handle {
-		font-size: 6.5pt;
-	}
-
-	/* 3. Format A4 Landscape Label */
+	/* === UKURAN TETAP A4 LANDSCAPE LABEL === */
 	.format-a4 {
 		padding: 4mm 5mm;
 		gap: 2.5mm;
 	}
 	.format-a4.is-preview-sheet {
-		min-height: 280px;
+		min-height: 270px;
 		height: auto;
 	}
 	.format-a4.is-preview-sheet .lbl-logo-ring {
@@ -398,6 +254,11 @@
 	.format-a4.is-preview-sheet .lbl-field-row {
 		font-size: 7.5pt;
 		line-height: 1.35;
+	}
+	.format-a4.is-preview-sheet .lbl-items-strip {
+		font-size: 7pt;
+		line-height: 1.3;
+		padding: 4px 8px;
 	}
 	.format-a4.is-preview-sheet .lbl-thank-you {
 		font-size: 6.8pt;
@@ -436,6 +297,10 @@
 		font-size: 20pt;
 		line-height: 1.05;
 	}
+	.format-a4.is-print-sheet .lbl-courier-pill {
+		font-size: 8pt;
+		padding: 0.8mm 2.4mm;
+	}
 	.format-a4.is-print-sheet .lbl-tagline {
 		font-size: 10pt;
 	}
@@ -446,6 +311,11 @@
 	.format-a4.is-print-sheet .lbl-field-row {
 		font-size: 9.5pt;
 		line-height: 1.4;
+	}
+	.format-a4.is-print-sheet .lbl-items-strip {
+		font-size: 8.5pt;
+		line-height: 1.35;
+		padding: 2mm 3mm;
 	}
 	.format-a4.is-print-sheet .lbl-thank-you {
 		font-size: 8.5pt;

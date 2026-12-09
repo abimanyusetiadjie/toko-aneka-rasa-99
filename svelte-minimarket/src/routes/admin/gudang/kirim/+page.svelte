@@ -54,8 +54,8 @@
 	let recipientNameInput = $state<HTMLInputElement | null>(null);
 	let productSearchInput = $state<HTMLInputElement | null>(null);
 
-	// === PREVIEW & PRINT STATE ===
-	let paperFormat = $state<ShippingPaperFormat>('100x70');
+	// === PREVIEW & PRINT STATE (FORMAT TETAP A4) ===
+	const paperFormat: ShippingPaperFormat = 'a4';
 	let showItemsOnLabel = $state(false);
 	let selectedHistoryLabel = $state<ShipmentLabel | null>(null);
 	let isPrinting = $state(false);
@@ -126,7 +126,7 @@
 		}
 	);
 
-	let activePaperConfig = $derived(SHIPPING_PAPER_FORMATS[paperFormat]);
+	const activePaperConfig = SHIPPING_PAPER_FORMATS.a4;
 
 	function addProductToShipment(prod: any) {
 		const idx = selectedItems.findIndex((i) => i.product_id === prod.id);
@@ -249,28 +249,12 @@
 
 <svelte:head>
 	<title>Kirim Barang & Label Kirim - Toko Aneka Rasa 99</title>
-	{#if paperFormat === '100x70'}
-		<style>
-			@page {
-				size: 100mm 70mm;
-				margin: 0;
-			}
-		</style>
-	{:else if paperFormat === '100x150'}
-		<style>
-			@page {
-				size: 100mm 150mm;
-				margin: 0;
-			}
-		</style>
-	{:else}
-		<style>
-			@page {
-				size: A4 portrait;
-				margin: 10mm;
-			}
-		</style>
-	{/if}
+	<style>
+		@page {
+			size: A4 portrait;
+			margin: 10mm;
+		}
+	</style>
 </svelte:head>
 
 <div class="p-4 sm:p-6 space-y-5 max-w-7xl mx-auto w-full print:hidden">
@@ -714,7 +698,7 @@
 						<span>Preview Label Kirim</span>
 					</h3>
 					<p class="text-[11px] text-slate-500 mt-0.5">
-						Tampilan presisi yang keluar di kertas stiker / A4 saat dicetak.
+						Tampilan presisi ukuran Kertas A4 (siap cetak & tempel di kardus paket).
 					</p>
 				</div>
 				{#if selectedHistoryLabel}
@@ -744,23 +728,10 @@
 				</div>
 			{/if}
 
-			<!-- Pemilih Format Kertas -->
-			<div class="space-y-1.5">
-				<span class="block text-[11px] font-bold text-slate-700">Pilih Ukuran Kertas Printer:</span>
-				<div class="grid grid-cols-3 gap-1.5">
-					{#each Object.values(SHIPPING_PAPER_FORMATS) as fmt}
-						<button
-							type="button"
-							onclick={() => (paperFormat = fmt.id)}
-							class="px-2 py-2 rounded-lg border text-center transition-all cursor-pointer {paperFormat === fmt.id
-								? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-								: 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}"
-						>
-							<span class="block text-[11px] font-bold leading-tight">{fmt.shortLabel}</span>
-						</button>
-					{/each}
-				</div>
-				<p class="text-[10px] text-slate-500">{activePaperConfig.description}</p>
+			<!-- Info Format Kertas Tetap A4 -->
+			<div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+				<span class="font-bold text-slate-700">{activePaperConfig.label}</span>
+				<span class="font-mono font-bold text-slate-900 bg-white border border-slate-300 px-2 py-0.5 rounded">A4</span>
 			</div>
 
 			<!-- Checkbox Ringkasan Barang di Kertas -->
@@ -1120,8 +1091,8 @@
 	</div>
 {/if}
 
-<!-- AREA KHUSUS CETAK LABEL KIRIM (HIDDEN DI LAYAR, TAMPIL PENUH SAAT WINDOW.PRINT()) -->
-<div id="shipping-label-print-area" class="paper-{paperFormat} {isPrinting ? 'is-printing' : ''}">
+<!-- AREA KHUSUS CETAK LABEL KIRIM A4 (HIDDEN DI LAYAR, TAMPIL PENUH SAAT WINDOW.PRINT()) -->
+<div id="shipping-label-print-area" class="paper-a4 {isPrinting ? 'is-printing' : ''}">
 	<ShippingLabelCard
 		{profile}
 		label={activeLabelData}
@@ -1171,18 +1142,6 @@
 			background: #ffffff !important;
 			align-items: flex-start !important;
 			justify-content: center !important;
-		}
-
-		#shipping-label-print-area.paper-100x70 {
-			width: 100mm !important;
-			height: 69mm !important;
-			padding: 1.5mm 2mm !important;
-		}
-
-		#shipping-label-print-area.paper-100x150 {
-			width: 100mm !important;
-			height: 148mm !important;
-			padding: 2.5mm !important;
 		}
 
 		#shipping-label-print-area.paper-a4 {

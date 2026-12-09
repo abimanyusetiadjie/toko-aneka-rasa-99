@@ -34,7 +34,7 @@ export interface ShipmentLabel {
 	created_at: string;
 }
 
-export type ShippingPaperFormat = '100x70' | '100x150' | 'a4';
+export type ShippingPaperFormat = 'a4';
 
 export interface PaperFormatConfig {
 	id: ShippingPaperFormat;
@@ -46,27 +46,11 @@ export interface PaperFormatConfig {
 }
 
 export const SHIPPING_PAPER_FORMATS: Record<ShippingPaperFormat, PaperFormatConfig> = {
-	'100x70': {
-		id: '100x70',
-		label: 'Stiker Thermal 100 x 70 mm (Landscape)',
-		shortLabel: 'Thermal 100x70mm',
-		description: 'Proporsi persis contoh label box (horizontal 100x70mm)',
-		pageSizeCss: '100mm 70mm',
-		pageMarginCss: '0'
-	},
-	'100x150': {
-		id: '100x150',
-		label: 'Stiker Resi Thermal 100 x 150 mm (A6)',
-		shortLabel: 'Resi 100x150mm',
-		description: 'Standar stiker resi ekspedisi vertikal 100x150mm (A6)',
-		pageSizeCss: '100mm 150mm',
-		pageMarginCss: '0'
-	},
 	a4: {
 		id: 'a4',
 		label: 'Kertas Biasa A4 (Landscape Box Label)',
 		shortLabel: 'Kertas A4',
-		description: 'Cetak di kertas HVS A4 biasa lalu tempel di kardus paket',
+		description: 'Dicetak pada kertas A4 standar lalu ditempel pada kardus/box paket',
 		pageSizeCss: 'A4 portrait',
 		pageMarginCss: '10mm'
 	}

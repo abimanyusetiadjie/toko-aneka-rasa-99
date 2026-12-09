@@ -87,9 +87,9 @@ describe('Unit Tests: Kirim Barang & Label Kirim Logic', () => {
 		}
 	});
 
-	it('Generates predictable label codes and provides 100x70, 100x150, and a4 formats', () => {
+	it('Generates predictable label codes and provides fixed a4 paper format', () => {
 		const code = generateLabelCode(new Date('2026-12-09T10:00:00+07:00'));
 		expect(code).toMatch(/^KRM-\d{6}-[A-Z0-9]{4}$/);
-		expect(Object.keys(SHIPPING_PAPER_FORMATS)).toEqual(['100x70', '100x150', 'a4']);
+		expect(Object.keys(SHIPPING_PAPER_FORMATS)).toEqual(['a4']);
 	});
 });
