@@ -575,8 +575,57 @@ export async function query<T = any>(text: string, params: any[] = []): Promise<
 function executeInMemoryFallback<T>(text: string, params: any[] = []): T[] {
 	const sql = text.trim();
 
-	// 1. SELECT products
+	// 1. SELECT products (including BI inventory summary & category aggregation)
 	if (sql.includes('FROM products')) {
+		if (sql.includes('AS total_stock_hpp_value')) {
+			const active = memoryProducts.filter((p: any) => p.is_active !== false);
+			let total_qty = 0;
+			let ready_sku = 0;
+			let low_stock_sku = 0;
+			let out_of_stock_sku = 0;
+			let total_stock_hpp_value = 0;
+			let total_stock_retail_value = 0;
+			for (const p of active as any[]) {
+				const qty = Math.max(0, Math.floor(Number(p.stock || 0)));
+				const hpp = Number(p.base_hpp || p.cost_price || 0);
+				const price = Number(p.price || 0);
+				total_qty += qty;
+				if (qty > 5) ready_sku++;
+				else if (qty > 0) low_stock_sku++;
+				else out_of_stock_sku++;
+				total_stock_hpp_value += qty * hpp;
+				total_stock_retail_value += qty * price;
+			}
+			return [
+				{
+					total_sku: active.length,
+					total_qty,
+					ready_sku,
+					low_stock_sku,
+					out_of_stock_sku,
+					total_stock_hpp_value: Math.round(total_stock_hpp_value),
+					total_stock_retail_value: Math.round(total_stock_retail_value)
+				}
+			] as any;
+		}
+		if (sql.includes("GROUP BY COALESCE(c.name, 'Lainnya')")) {
+			const catMap = new Map<string, { category_name: string; sku_count: number; total_qty: number; stock_hpp_value: number }>();
+			for (const p of memoryProducts as any[]) {
+				if (p.is_active === false) continue;
+				const catName = memoryCategories.find((c: any) => c.id === p.category_id)?.name || 'Lainnya';
+				const qty = Math.max(0, Math.floor(Number(p.stock || 0)));
+				const hpp = Number(p.base_hpp || p.cost_price || 0);
+				const cur = catMap.get(catName);
+				if (cur) {
+					cur.sku_count += 1;
+					cur.total_qty += qty;
+					cur.stock_hpp_value += qty * hpp;
+				} else {
+					catMap.set(catName, { category_name: catName, sku_count: 1, total_qty: qty, stock_hpp_value: qty * hpp });
+				}
+			}
+			return Array.from(catMap.values()).sort((a, b) => b.total_qty - a.total_qty) as any;
+		}
 		if (sql.includes('WHERE pu.id = $1') || sql.includes('WHERE id = $1') || sql.includes('WHERE p.id = $1')) {
 			const targetId = params[0];
 			const found = memoryProducts.find(p => p.id === targetId || p.sku === targetId);
@@ -739,11 +788,69 @@ function executeInMemoryFallback<T>(text: string, params: any[] = []): T[] {
 
 	// 10.7 BI Payment Methods Breakdown
 	if (sql.includes("GROUP BY COALESCE(t.payment_method, 'CASH')")) {
-		return [
-			{ method: 'CASH', total_amount: 1450000, tx_count: 12 },
-			{ method: 'QRIS', total_amount: 3820000, tx_count: 24 },
-			{ method: 'TRANSFER', total_amount: 750000, tx_count: 3 }
-		] as any;
+		const offlineTxs = getOfflineDashboardTransactions().filter((t) => t.status === 'COMPLETED' && t.channel !== 'SHOPEE');
+		const byMethod = new Map<string, { method: string; total_amount: number; tx_count: number }>();
+		for (const tx of offlineTxs) {
+			const m = String(tx.payment_method || 'CASH').toUpperCase();
+			const cur = byMethod.get(m) || { method: m, total_amount: 0, tx_count: 0 };
+			cur.total_amount += Number(tx.total_amount || 0);
+			cur.tx_count += 1;
+			byMethod.set(m, cur);
+		}
+		return Array.from(byMethod.values()) as any;
+	}
+
+	// 10.8 BI Recent Transactions List (Offline Preview)
+	if (sql.includes('AS item_types_count') && sql.includes('FROM transactions t')) {
+		return getOfflineDashboardTransactions()
+			.filter((t) => t.channel !== 'SHOPEE')
+			.map((t) => {
+				const cogs = (t.items || []).reduce((s: number, i: any) => s + Number(i.qty || 0) * Number(i.cost_price_snapshot || 0), 0);
+				const totalQty = (t.items || []).reduce((s: number, i: any) => s + Number(i.qty || 0), 0);
+				return {
+					id: t.id,
+					receipt_number: t.receipt_number,
+					created_at: t.created_at,
+					channel: t.channel,
+					status: t.status,
+					payment_method: t.payment_method,
+					payment_reference: t.payment_reference || '',
+					payment_ref_summary: t.payment_reference || '',
+					payment_count: (t.payments || []).length || 1,
+					subtotal_amount: t.subtotal_amount,
+					discount_amount: t.discount_amount || 0,
+					total_amount: t.total_amount,
+					cashier_name: t.cashier_name,
+					customer_name: t.customer_name || 'Umum (Non-Member)',
+					item_types_count: (t.items || []).length,
+					total_qty: totalQty,
+					cogs,
+					gross_profit: Number(t.total_amount || 0) - cogs
+				};
+			}) as any;
+	}
+
+	// 10.9 BI POS Revenue / COGS Offline Preview
+	if (sql.includes('as pos_revenue') && sql.includes('FROM transactions')) {
+		const completed = getOfflineDashboardTransactions().filter((t) => t.status === 'COMPLETED' && t.channel !== 'SHOPEE');
+		return [{
+			pos_revenue: completed.reduce((s, t) => s + Number(t.total_amount || 0), 0),
+			pos_count: completed.length
+		}] as any;
+	}
+	if (sql.includes('as total_cogs') && sql.includes('FROM transaction_details')) {
+		const completed = getOfflineDashboardTransactions().filter((t) => t.status === 'COMPLETED' && t.channel !== 'SHOPEE');
+		const totalCogs = completed.reduce(
+			(sum, t) => sum + (t.items || []).reduce((s: number, i: any) => s + Number(i.qty || 0) * Number(i.cost_price_snapshot || 0), 0),
+			0
+		);
+		return [{ total_cogs: totalCogs }] as any;
+	}
+	if (sql.includes('as shopee_revenue') && sql.includes('FROM shopee_orders')) {
+		return [{ shopee_revenue: 0, shopee_count: 0, ready_to_ship_count: 0 }] as any;
+	}
+	if (sql.includes('FROM shopee_orders') && sql.includes('order_sn')) {
+		return [] as any;
 	}
 
 	// 11. BI Basket size
@@ -1020,6 +1127,95 @@ function executeInMemoryFallback<T>(text: string, params: any[] = []): T[] {
 
 export let memoryTransactions: any[] = [];
 
+const offlineDemoTransactions: any[] = [
+	{
+		id: 'offline-tx-001',
+		receipt_number: 'RCPT-20261209024637-7138',
+		created_at: new Date(Date.now() - 1800000).toISOString(),
+		channel: 'POS',
+		status: 'COMPLETED',
+		payment_method: 'CASH',
+		payment_reference: '',
+		subtotal_amount: 48000,
+		discount_amount: 0,
+		total_amount: 48000,
+		cashier_name: 'Siti Aminah',
+		customer_name: 'Umum (Non-Member)',
+		customer_phone: '',
+		items: [
+			{
+				id: 'off-d-1',
+				product_id: 'a9900000-0000-0000-0000-000000000063',
+				product_name: 'Getas Obor Merah Bulat@250g',
+				sku: 'GTS-OBM-250',
+				barcode: '899000100063',
+				qty: 1,
+				unit_name: 'Pcs',
+				conversion_factor: 1,
+				base_qty: 1,
+				price_per_unit: 48000,
+				subtotal: 48000,
+				cost_price_snapshot: 35000
+			}
+		],
+		payments: [
+			{ id: 'off-p-1', payment_method: 'CASH', amount: 50000, payment_reference: '', change_given: 2000 }
+		]
+	},
+	{
+		id: 'offline-tx-002',
+		receipt_number: 'RCPT-20261209023132-3595',
+		created_at: new Date(Date.now() - 3600000).toISOString(),
+		channel: 'POS',
+		status: 'COMPLETED',
+		payment_method: 'QRIS',
+		payment_reference: 'QRIS BRI',
+		subtotal_amount: 145000,
+		discount_amount: 5000,
+		total_amount: 140000,
+		cashier_name: 'Siti Aminah',
+		customer_name: 'Ibu Ani Wijaya',
+		customer_phone: '0812-3456-7890',
+		items: [
+			{
+				id: 'off-d-2',
+				product_id: 'a9900000-0000-0000-0000-000000000042',
+				product_name: 'Kemplang MM Kotak',
+				sku: 'KMP-MM-KTK',
+				barcode: '899000100042',
+				qty: 2,
+				unit_name: 'Pcs',
+				conversion_factor: 1,
+				base_qty: 2,
+				price_per_unit: 45000,
+				subtotal: 90000,
+				cost_price_snapshot: 34000
+			},
+			{
+				id: 'off-d-3',
+				product_id: 'a9900000-0000-0000-0000-000000000194',
+				product_name: 'Kopi Kingkong Merah 450g',
+				sku: 'KP-KKM-450',
+				barcode: '899000100194',
+				qty: 1,
+				unit_name: 'Pcs',
+				conversion_factor: 1,
+				base_qty: 1,
+				price_per_unit: 55000,
+				subtotal: 55000,
+				cost_price_snapshot: 42000
+			}
+		],
+		payments: [
+			{ id: 'off-p-2', payment_method: 'QRIS', amount: 140000, payment_reference: 'QRIS BRI', change_given: 0 }
+		]
+	}
+];
+
+export function getOfflineDashboardTransactions(): any[] {
+	return memoryTransactions.length > 0 ? memoryTransactions : offlineDemoTransactions;
+}
+
 export function recordMemoryTransaction(tx: any) {
 	memoryTransactions.unshift(tx);
 }
@@ -1028,6 +1224,10 @@ export function voidMemoryTransaction(txId: string) {
 	const found = memoryTransactions.find(t => t.id === txId || t.transaction_id === txId);
 	if (found) {
 		found.status = 'VOID';
+	}
+	const demoFound = offlineDemoTransactions.find(t => t.id === txId);
+	if (demoFound) {
+		demoFound.status = 'VOID';
 	}
 }
 

@@ -1,40 +1,50 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
 	import logoWebp from '$lib/assets/logo.webp';
+	import TransactionDetailModal from '$lib/components/TransactionDetailModal.svelte';
+	import {
+		filterDashboardTransactions,
+		type TransactionDetailResponse
+	} from '$lib/services/dashboard-bi';
 	import {
 		TrendingUp,
 		ShoppingBag,
 		Layers,
-		CheckCircle2,
 		AlertCircle,
 		DollarSign,
-		Percent,
 		Store,
 		Truck,
-		ArrowUpRight,
 		FileSpreadsheet,
 		FileText,
 		Calendar,
-		ArrowDownRight,
 		Package,
 		AlertTriangle,
 		X,
-		Download,
 		Printer,
-		Activity,
 		CreditCard,
 		Award,
 		Clock,
 		ArrowRight,
-		ExternalLink
+		Search,
+		Eye
 	} from 'lucide-svelte';
 
 	let { data } = $props();
 
 	let isPdfModalOpen = $state(false);
 	let txFilter = $state<'ALL' | 'POS' | 'SHOPEE'>('POS');
+	let txSearch = $state('');
 	let showAllTransactions = $state(false);
-	
+
+	// State Modal Detail Struk & Print Mode Isolation
+	let isTxDetailOpen = $state(false);
+	let isTxDetailLoading = $state(false);
+	let txDetailError = $state('');
+	let selectedTxDetail = $state<TransactionDetailResponse | null>(null);
+	let activePrintMode = $state<'report' | 'receipt' | 'a4' | null>(null);
+	const txDetailCache = new Map<string, TransactionDetailResponse>();
+
 	let metricTab = $state<'all' | 'pos' | 'shopee'>('pos');
 	let m = $derived(
 		metricTab === 'pos' ? data.posMetrics :
@@ -48,13 +58,51 @@
 			avg: data.avgBasketSize
 		}
 	);
+
+	let inventorySummary = $derived(
+		data.inventorySummary || {
+			total_sku: 0,
+			total_qty: 0,
+			ready_sku: 0,
+			low_stock_sku: 0,
+			out_of_stock_sku: 0,
+			total_stock_hpp_value: 0,
+			total_stock_retail_value: 0,
+			categories: []
+		}
+	);
 	let lastUpdated = $state('');
 
-	let trendChartContainer: HTMLDivElement | undefined = $state();
 	let paymentChartContainer: HTMLDivElement | undefined = $state();
-	let trendChart: any = null;
 	let paymentChart: any = null;
 	let ApexChartsModule: any = null;
+
+	let inventoryCategoryBars = $derived.by(() => {
+		const raw = (inventorySummary.categories || []).filter((c: any) => Number(c.total_qty || 0) > 0);
+		if (raw.length === 0) return [];
+		const list =
+			raw.length <= 7
+				? raw
+				: [
+						...raw.slice(0, 6),
+						raw.slice(6).reduce(
+							(acc: any, cur: any) => ({
+								category_name: `Lainnya (${raw.length - 6} kategori)`,
+								sku_count: acc.sku_count + Number(cur.sku_count || 0),
+								total_qty: acc.total_qty + Number(cur.total_qty || 0),
+								stock_hpp_value: acc.stock_hpp_value + Number(cur.stock_hpp_value || 0)
+							}),
+							{ category_name: '', sku_count: 0, total_qty: 0, stock_hpp_value: 0 }
+						)
+					];
+		const maxQty = Math.max(...list.map((r: any) => Number(r.total_qty || 0)), 1);
+		const grandQty = Math.max(Number(inventorySummary.total_qty || 0), 1);
+		return list.map((r: any) => ({
+			...r,
+			widthPercent: Math.max(4, Math.round((Number(r.total_qty || 0) / maxQty) * 100)),
+			sharePercent: Math.round((Number(r.total_qty || 0) / grandQty) * 1000) / 10
+		}));
+	});
 
 	onMount(async () => {
 		const now = new Date();
@@ -77,22 +125,18 @@
 	});
 
 	let filteredTransactions = $derived(
-		(data.recentTransactions || []).filter((tx: any) => {
-			if (txFilter === 'POS') return tx.channel !== 'SHOPEE';
-			if (txFilter === 'SHOPEE') return tx.channel === 'SHOPEE';
-			return true;
-		})
+		filterDashboardTransactions(data.recentTransactions || [], txFilter, txSearch)
+	);
+
+	let completedTransactions = $derived(
+		(data.recentTransactions || []).filter((tx: any) => tx.status !== 'VOID')
 	);
 
 	let displayedTransactions = $derived(
-		showAllTransactions ? filteredTransactions : filteredTransactions.slice(0, 8)
+		showAllTransactions ? filteredTransactions : filteredTransactions.slice(0, 10)
 	);
 
 	onDestroy(() => {
-		if (trendChart) {
-			trendChart.destroy();
-			trendChart = null;
-		}
 		if (paymentChart) {
 			paymentChart.destroy();
 			paymentChart = null;
@@ -100,7 +144,7 @@
 	});
 
 	$effect(() => {
-		if (ApexChartsModule && (data.dailyTrend || data.paymentMethods)) {
+		if (ApexChartsModule && data.paymentMethods) {
 			updateCharts();
 		}
 	});
@@ -108,86 +152,7 @@
 	function renderCharts() {
 		if (!ApexChartsModule) return;
 
-		// 1. Trend Penjualan Harian (Area / Smooth Line Chart)
-		if (trendChartContainer) {
-			if (trendChart) trendChart.destroy();
-
-			const categories = (data.dailyTrend || []).map((d: any) => d.label);
-			const posSeries = (data.dailyTrend || []).map((d: any) => d.pos);
-			const shopeeSeries = (data.dailyTrend || []).map((d: any) => d.shopee);
-			const hasShopee = shopeeSeries.some((v: number) => v > 0);
-
-			const series = [
-				{ name: 'Kasir Toko', data: posSeries }
-			];
-			if (hasShopee) {
-				series.push({ name: 'Shopee', data: shopeeSeries });
-			}
-
-			const options = {
-				chart: {
-					type: 'area',
-					height: 300,
-					toolbar: { show: false },
-					fontFamily: 'inherit',
-					animations: { enabled: true, easing: 'easeinout', speed: 600 }
-				},
-				colors: ['#2563EB', '#EA580C'],
-				dataLabels: { enabled: false },
-				stroke: { curve: 'smooth', width: [2.5, 2.5] },
-				fill: {
-					type: 'gradient',
-					gradient: {
-						shadeIntensity: 1,
-						opacityFrom: 0.35,
-						opacityTo: 0.05,
-						stops: [0, 90, 100]
-					}
-				},
-				series,
-				xaxis: {
-					categories,
-					labels: {
-						style: { colors: '#64748B', fontSize: '11px', fontFamily: 'monospace' }
-					},
-					axisBorder: { show: false },
-					axisTicks: { show: false }
-				},
-				yaxis: {
-					labels: {
-						style: { colors: '#64748B', fontSize: '11px', fontFamily: 'monospace' },
-						formatter: (val: number) => {
-							if (val >= 1000000) return 'Rp ' + (val / 1000000).toFixed(1) + 'jt';
-							if (val >= 1000) return 'Rp ' + (val / 1000).toFixed(0) + 'rb';
-							return 'Rp ' + val;
-						}
-					}
-				},
-				tooltip: {
-					theme: 'light',
-					y: {
-						formatter: (val: number) => formatCurrency(val)
-					}
-				},
-				grid: {
-					borderColor: '#F1F5F9',
-					strokeDashArray: 4
-				},
-				legend: {
-					position: 'top',
-					horizontalAlign: 'right',
-					fontSize: '11px',
-					fontWeight: 600,
-					labels: { colors: '#334155' },
-					markers: { radius: 12 }
-				}
-			};
-
-			trendChart = new ApexChartsModule(trendChartContainer, options);
-			trendChart.render();
-		}
-
-		// 2. Komposisi Metode Pembayaran (Donut Chart)
+		// Komposisi Metode Pembayaran (Donut Chart)
 		if (paymentChartContainer) {
 			if (paymentChart) paymentChart.destroy();
 
@@ -263,25 +228,6 @@
 	}
 
 	function updateCharts() {
-		if (trendChart && data.dailyTrend) {
-			const categories = data.dailyTrend.map((d: any) => d.label);
-			const posSeries = data.dailyTrend.map((d: any) => d.pos);
-			const shopeeSeries = data.dailyTrend.map((d: any) => d.shopee);
-			const hasShopee = shopeeSeries.some((v: number) => v > 0);
-
-			const series = [
-				{ name: 'Kasir Toko', data: posSeries }
-			];
-			if (hasShopee) {
-				series.push({ name: 'Shopee', data: shopeeSeries });
-			}
-
-			trendChart.updateOptions({
-				xaxis: { categories }
-			});
-			trendChart.updateSeries(series);
-		}
-
 		if (paymentChart && data.paymentMethods) {
 			const labels = data.paymentMethods.map((p: any) => p.label);
 			const series = data.paymentMethods.map((p: any) => p.amount);
@@ -300,6 +246,93 @@
 			currency: 'IDR',
 			maximumFractionDigits: 0
 		}).format(val || 0);
+	}
+
+	function formatNumber(val: number): string {
+		return new Intl.NumberFormat('id-ID').format(val || 0);
+	}
+
+	function formatShortDateTime(iso: string): string {
+		try {
+			const d = new Date(iso);
+			const datePart = d.toLocaleDateString('id-ID', {
+				day: '2-digit',
+				month: '2-digit',
+				timeZone: 'Asia/Jakarta'
+			});
+			const timePart = d
+				.toLocaleTimeString('id-ID', {
+					hour: '2-digit',
+					minute: '2-digit',
+					hour12: false,
+					timeZone: 'Asia/Jakarta'
+				})
+				.replace(/:/g, '.');
+			return `${datePart} ${timePart}`;
+		} catch {
+			return iso;
+		}
+	}
+
+	function getMethodPillClass(method: string): string {
+		const m = String(method || '').toUpperCase();
+		if (m === 'CASH') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+		if (m === 'QRIS' || m === 'SHOPEEPAY') return 'bg-orange-50 text-orange-700 border-orange-200';
+		if (m === 'SPLIT') return 'bg-purple-50 text-purple-700 border-purple-200';
+		if (m === 'DEBIT' || m === 'TRANSFER') return 'bg-blue-50 text-blue-700 border-blue-200';
+		return 'bg-slate-100 text-slate-700 border-slate-200';
+	}
+
+	async function openTransactionDetail(tx: any) {
+		if (!tx?.id) return;
+		isTxDetailOpen = true;
+		txDetailError = '';
+
+		const cacheKey = `${tx.channel || 'POS'}:${tx.id}`;
+		const cached = txDetailCache.get(cacheKey);
+		if (cached && cached.status === tx.status) {
+			selectedTxDetail = cached;
+			isTxDetailLoading = false;
+			return;
+		}
+
+		selectedTxDetail = null;
+		isTxDetailLoading = true;
+		try {
+			const res = await fetch(
+				`/api/admin/transactions/${encodeURIComponent(tx.id)}?channel=${encodeURIComponent(tx.channel || 'POS')}`
+			);
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok || !payload?.transaction) {
+				txDetailError = payload?.message || 'Gagal memuat detail barang untuk transaksi ini.';
+				return;
+			}
+			txDetailCache.set(cacheKey, payload.transaction);
+			selectedTxDetail = payload.transaction;
+		} catch (err: any) {
+			txDetailError = err?.message || 'Gagal terhubung ke server saat memuat detail transaksi.';
+		} finally {
+			isTxDetailLoading = false;
+		}
+	}
+
+	async function handleTransactionVoided(txId: string) {
+		txDetailCache.clear();
+		if (selectedTxDetail && selectedTxDetail.id === txId) {
+			selectedTxDetail = { ...selectedTxDetail, status: 'VOID' };
+		}
+		await invalidateAll();
+	}
+
+	async function printOfficialReport() {
+		activePrintMode = 'report';
+		await tick();
+		setTimeout(() => {
+			window.print();
+			setTimeout(() => {
+				activePrintMode = null;
+			}, 400);
+		}, 120);
 	}
 
 	function getPeriodLabel(p: string): string {
@@ -421,13 +454,13 @@
 					</tr>
 				</thead>
 				<tbody>
-					${data.recentTransactions.map((tx: any, idx: number) => `
+					${completedTransactions.map((tx: any, idx: number) => `
 						<tr>
 							<td class="text-center">${idx + 1}</td>
 							<td>${new Date(tx.created_at).toLocaleString('id-ID')}</td>
 							<td style="font-family: Consolas, monospace;">${tx.receipt_number}</td>
 							<td>${tx.channel === 'SHOPEE' ? 'Shopee Marketplace' : 'Kasir Offline (POS)'}</td>
-							<td>${tx.payment_method}</td>
+							<td>${tx.payment_method}${tx.payment_reference ? ' (' + tx.payment_reference + ')' : ''}</td>
 							<td>${tx.cashier_name}</td>
 							<td class="text-center">${tx.total_qty || 1}</td>
 							<td class="currency">${Number(tx.total_amount).toLocaleString('id-ID')}</td>
@@ -437,7 +470,7 @@
 					`).join('')}
 					<tr class="total-row">
 						<td colspan="6" class="text-right"><b>TOTAL KESELURUHAN:</b></td>
-						<td class="text-center"><b>${data.recentTransactions.reduce((acc: number, t: any) => acc + (t.total_qty || 1), 0)}</b></td>
+						<td class="text-center"><b>${completedTransactions.reduce((acc: number, t: any) => acc + (t.total_qty || 0), 0)}</b></td>
 						<td class="currency"><b>${data.totalRevenue.toLocaleString('id-ID')}</b></td>
 						<td class="currency"><b>${data.totalCogs.toLocaleString('id-ID')}</b></td>
 						<td class="currency" style="color: #059669;"><b>${data.grossProfit.toLocaleString('id-ID')}</b></td>
@@ -469,7 +502,26 @@
 	}
 </script>
 
-<div class="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto w-full">
+<svelte:head>
+	<title>BI Dashboard & Laporan - Toko Aneka Rasa 99</title>
+	{#if activePrintMode === 'receipt'}
+		<style>
+			@page {
+				size: 80mm auto;
+				margin: 0;
+			}
+		</style>
+	{:else}
+		<style>
+			@page {
+				size: A4 portrait;
+				margin: 10mm;
+			}
+		</style>
+	{/if}
+</svelte:head>
+
+<div class="p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto w-full {activePrintMode ? 'print:hidden' : ''}">
 	<!-- 1. Header & Filter Periode -->
 	<header class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
 		<div>
@@ -842,37 +894,114 @@
 		</div>
 	</section>
 
-	<!-- 4. Dua Kolom Grafik: Tren Penjualan Harian & Komposisi Pembayaran -->
+	<!-- 4. Dua Kolom Visual: Total Kuantitas Barang di Sistem & Komposisi Pembayaran -->
 	<section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-		<!-- Tren Penjualan Harian -->
-		<div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
-			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2 border-b border-slate-100">
+		<!-- Total Kuantitas Barang Seluruhnya di Sistem -->
+		<div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-3.5">
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
 				<div>
 					<h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
-						<Activity class="w-4 h-4 text-blue-600" />
-						Tren Penjualan Harian
+						<Layers class="w-4 h-4 text-blue-600" />
+						Total Kuantitas Barang di Sistem
 					</h3>
-					<p class="text-xs text-slate-500">Pergerakan omzet harian dari kasir toko dan online</p>
+					<p class="text-xs text-slate-500">Akumulasi stok fisik seluruh produk aktif di gudang saat ini</p>
 				</div>
-				<div class="flex items-center gap-3 text-xs self-start sm:self-auto font-medium">
-					<span class="flex items-center gap-1 text-slate-600">
-						<span class="w-2 h-2 rounded-full bg-blue-600 inline-block"></span>
-						Kasir Toko
-					</span>
-					<span class="flex items-center gap-1 text-slate-600">
-						<span class="w-2 h-2 rounded-full bg-orange-500 inline-block"></span>
-						Shopee
-					</span>
+				<a
+					href="/admin/inventory"
+					class="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg transition-colors self-start sm:self-auto shrink-0"
+				>
+					<span>Kelola Stok</span>
+					<ArrowRight class="w-3 h-3" />
+				</a>
+			</div>
+
+			<!-- Hero Ringkasan Kuantitas & Valuasi Aset -->
+			<div class="p-3.5 rounded-xl bg-gradient-to-r from-blue-50 via-sky-50/70 to-white border border-blue-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+				<div>
+					<span class="text-[10px] font-bold uppercase tracking-wider text-blue-700">Total Kuantitas Stok Aktif</span>
+					<div class="flex items-baseline gap-1.5 mt-0.5">
+						<span class="text-3xl font-black font-mono text-slate-900 tracking-tight">
+							{formatNumber(inventorySummary.total_qty)}
+						</span>
+						<span class="text-sm font-extrabold text-blue-700">Pcs</span>
+					</div>
+					<p class="text-[11px] text-slate-600 mt-0.5">
+						Tersebar di <strong class="font-mono text-slate-900">{formatNumber(inventorySummary.total_sku)}</strong> produk aktif ({inventorySummary.categories.length} kategori)
+					</p>
+				</div>
+
+				<div class="sm:text-right border-t sm:border-t-0 sm:border-l border-blue-200/70 pt-2 sm:pt-0 sm:pl-4 space-y-1 text-[11px]">
+					<div>
+						<span class="text-slate-500 block">Nilai Aset Modal (HPP):</span>
+						<span class="font-mono font-black text-slate-900 text-xs">{formatCurrency(inventorySummary.total_stock_hpp_value)}</span>
+					</div>
+					<div>
+						<span class="text-slate-500">Potensi Jual: </span>
+						<span class="font-mono font-bold text-emerald-700">{formatCurrency(inventorySummary.total_stock_retail_value)}</span>
+					</div>
 				</div>
 			</div>
-			<div class="w-full overflow-hidden">
-				<div bind:this={trendChartContainer} class="-ml-2 min-h-[300px]"></div>
+
+			<!-- 3 Indikator Kesehatan Stok SKU -->
+			<div class="grid grid-cols-3 gap-2 text-center">
+				<div class="px-2.5 py-2 rounded-lg bg-emerald-50/80 border border-emerald-200/80">
+					<span class="block text-[10px] font-bold text-emerald-700">Stok Aman (&gt;5)</span>
+					<span class="block text-sm font-black font-mono text-emerald-900 mt-0.5">{formatNumber(inventorySummary.ready_sku)} SKU</span>
+				</div>
+				<div class="px-2.5 py-2 rounded-lg bg-amber-50/80 border border-amber-200/80">
+					<span class="block text-[10px] font-bold text-amber-800">Menipis (1–5)</span>
+					<span class="block text-sm font-black font-mono text-amber-900 mt-0.5">{formatNumber(inventorySummary.low_stock_sku)} SKU</span>
+				</div>
+				<div class="px-2.5 py-2 rounded-lg bg-rose-50/80 border border-rose-200/80">
+					<span class="block text-[10px] font-bold text-rose-700">Stok Habis (0)</span>
+					<span class="block text-sm font-black font-mono text-rose-900 mt-0.5">{formatNumber(inventorySummary.out_of_stock_sku)} SKU</span>
+				</div>
+			</div>
+
+			<!-- Sebaran Kuantitas per Kategori (Presisi Tanpa Overlap) -->
+			<div class="w-full pt-1 space-y-2.5">
+				<div class="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+					<span>Sebaran Kuantitas per Kategori</span>
+					<span class="font-mono text-[10px] text-slate-400">Stok Fisik (Pcs)</span>
+				</div>
+
+				{#if inventoryCategoryBars.length > 0}
+					<div class="space-y-2">
+						{#each inventoryCategoryBars as cat (cat.category_name)}
+							<div
+								class="space-y-1 group"
+								title="{cat.category_name}: {formatNumber(cat.total_qty)} pcs ({cat.sku_count} SKU) • Nilai Modal HPP: {formatCurrency(cat.stock_hpp_value || 0)}"
+							>
+								<div class="flex items-center justify-between gap-2 text-xs">
+									<div class="flex items-center gap-1.5 min-w-0">
+										<span class="font-bold text-slate-800 truncate">{cat.category_name}</span>
+										<span class="text-[10px] text-slate-400 font-mono shrink-0">({cat.sku_count} SKU)</span>
+									</div>
+									<div class="flex items-center gap-1.5 shrink-0 font-mono">
+										<span class="font-black text-blue-700">{formatNumber(cat.total_qty)} pcs</span>
+										<span class="text-[10px] text-slate-400 w-10 text-right">{cat.sharePercent}%</span>
+									</div>
+								</div>
+								<div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+									<div
+										class="h-full rounded-full bg-gradient-to-r from-blue-600 to-sky-500 transition-all duration-500 group-hover:from-blue-700 group-hover:to-blue-500"
+										style="width: {cat.widthPercent}%"
+									></div>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<div class="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-lg border border-dashed border-slate-200">
+						Belum ada stok produk aktif di sistem.
+					</div>
+				{/if}
 			</div>
 		</div>
 
 		<!-- Komposisi Pembayaran -->
-		<div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
-			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2 border-b border-slate-100">
+		<div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-3">
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2.5 border-b border-slate-100">
 				<div>
 					<h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
 						<CreditCard class="w-4 h-4 text-purple-600" />
@@ -881,8 +1010,8 @@
 					<p class="text-xs text-slate-500">Metode bayar yang paling sering dipakai pembeli</p>
 				</div>
 			</div>
-			<div class="w-full overflow-hidden">
-				<div bind:this={paymentChartContainer} class="min-h-[300px] flex items-center justify-center"></div>
+			<div class="w-full flex-1 flex items-center justify-center overflow-hidden">
+				<div bind:this={paymentChartContainer} class="w-full min-h-[300px] flex items-center justify-center"></div>
 			</div>
 		</div>
 	</section>
@@ -980,82 +1109,165 @@
 		</div>
 	</section>
 
-	<!-- 6. Tabel Transaksi Terkini -->
+	<!-- 6. Tabel Transaksi Terkini & Riwayat Struk (Dengan Audit Detail Barang) -->
 	<section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
-		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+		<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
 			<div>
 				<h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
-					<FileSpreadsheet class="w-4 h-4 text-blue-600" />
-					Transaksi Terkini
+					<FileText class="w-4 h-4 text-blue-600" />
+					Transaksi Terkini & Riwayat Struk
 				</h3>
-				<p class="text-xs text-slate-500">Daftar transaksi penjualan terbaru beserta modal dan keuntungan bersihnya</p>
+				<p class="text-xs text-slate-500 mt-0.5">
+					Klik nomor struk atau tombol <strong class="text-slate-700">Lihat Detail</strong> untuk audit rincian item, diskon, metode bayar, kembalian & modal barang
+				</p>
 			</div>
 
-			<!-- Filter Cepat Tab: Semua | Kasir Toko | Shopee -->
-			<div class="inline-flex rounded-lg bg-slate-100 p-1 text-xs font-bold gap-1 self-start sm:self-auto">
-				<button
-					onclick={() => (txFilter = 'ALL')}
-					class="px-3 py-1 rounded-md transition-all cursor-pointer {txFilter === 'ALL'
-						? 'bg-white text-slate-900 shadow-xs'
-						: 'text-slate-600 hover:text-slate-900'}"
-				>
-					Semua ({data.recentTransactions.length})
-				</button>
-				<button
-					onclick={() => (txFilter = 'POS')}
-					class="px-3 py-1 rounded-md transition-all cursor-pointer {txFilter === 'POS'
-						? 'bg-white text-blue-700 shadow-xs'
-						: 'text-slate-600 hover:text-slate-900'}"
-				>
-					Kasir Toko ({data.recentTransactions.filter((t: any) => t.channel !== 'SHOPEE').length})
-				</button>
-				<button
-					onclick={() => (txFilter = 'SHOPEE')}
-					class="px-3 py-1 rounded-md transition-all cursor-pointer {txFilter === 'SHOPEE'
-						? 'bg-white text-orange-700 shadow-xs'
-						: 'text-slate-600 hover:text-slate-900'}"
-				>
-					Shopee ({data.recentTransactions.filter((t: any) => t.channel === 'SHOPEE').length})
-				</button>
+			<div class="flex flex-wrap items-center gap-2">
+				<!-- Pencarian cepat struk -->
+				<div class="relative flex-1 sm:flex-initial sm:w-64">
+					<Search class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+					<input
+						type="text"
+						bind:value={txSearch}
+						placeholder="Cari no. struk, kasir, metode..."
+						class="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-xs outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 text-slate-900"
+					/>
+				</div>
+
+				<!-- Filter Cepat Tab: Semua | Kasir Toko | Shopee -->
+				<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold gap-0.5">
+					<button
+						type="button"
+						onclick={() => (txFilter = 'ALL')}
+						class="px-2.5 py-1 rounded-md transition-all cursor-pointer {txFilter === 'ALL'
+							? 'bg-white text-slate-900 shadow-xs'
+							: 'text-slate-600 hover:text-slate-900'}"
+					>
+						Semua
+					</button>
+					<button
+						type="button"
+						onclick={() => (txFilter = 'POS')}
+						class="px-2.5 py-1 rounded-md transition-all cursor-pointer {txFilter === 'POS'
+							? 'bg-white text-blue-700 shadow-xs'
+							: 'text-slate-600 hover:text-slate-900'}"
+					>
+						Kasir Fisik
+					</button>
+					<button
+						type="button"
+						onclick={() => (txFilter = 'SHOPEE')}
+						class="px-2.5 py-1 rounded-md transition-all cursor-pointer {txFilter === 'SHOPEE'
+							? 'bg-white text-orange-700 shadow-xs'
+							: 'text-slate-600 hover:text-slate-900'}"
+					>
+						Shopee
+					</button>
+				</div>
+
+				<span class="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 text-xs font-bold font-mono shrink-0">
+					{filteredTransactions.length} Struk
+				</span>
 			</div>
 		</div>
 
 		<div class="overflow-x-auto">
 			<table class="w-full text-left text-xs border-collapse">
 				<thead>
-					<tr class="text-slate-500 border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold">
-						<th class="py-2.5 px-3">WAKTU</th>
-						<th class="py-2.5 px-3">NO. STRUK / PESANAN</th>
-						<th class="py-2.5 px-3 text-center">SALURAN</th>
-						<th class="py-2.5 px-3 text-center">METODE BAYAR</th>
-						<th class="py-2.5 px-3">KASIR</th>
-						<th class="py-2.5 px-3 text-right">TOTAL (OMZET)</th>
-						<th class="py-2.5 px-3 text-right">MODAL BARANG</th>
-						<th class="py-2.5 px-3 text-right text-emerald-700 font-bold">KEUNTUNGAN</th>
+					<tr class="text-slate-500 border-b border-slate-200 bg-slate-50/80 text-[10px] font-bold uppercase tracking-wider">
+						<th class="py-2.5 px-2">WAKTU</th>
+						<th class="py-2.5 px-2">NO. STRUK & ITEM</th>
+						<th class="py-2.5 px-2 text-center">METODE & REF</th>
+						<th class="py-2.5 px-2">KASIR</th>
+						<th class="py-2.5 px-2 text-center">STATUS</th>
+						<th class="py-2.5 px-2 text-right">TOTAL</th>
+						<th class="py-2.5 px-2 text-right">MODAL HPP</th>
+						<th class="py-2.5 px-2 text-right text-emerald-700">LABA</th>
+						<th class="py-2.5 px-2 text-right">AKSI</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y divide-slate-100">
-					{#each displayedTransactions as tx}
-						<tr class="even:bg-slate-50/50 hover:bg-blue-50/40 transition-colors">
-							<td class="py-2.5 px-3 text-slate-600 text-[11px] font-mono">
-								{new Date(tx.created_at).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' })} {new Date(tx.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+					{#each displayedTransactions as tx (tx.id)}
+						<tr class="even:bg-slate-50/40 hover:bg-blue-50/40 transition-colors {tx.status === 'VOID' ? 'opacity-65' : ''}">
+							<td class="py-2.5 px-2 text-slate-600 text-[11px] font-mono whitespace-nowrap">
+								{formatShortDateTime(tx.created_at)}
 							</td>
-							<td class="py-2.5 px-3 font-bold font-mono text-slate-900">{tx.receipt_number}</td>
-							<td class="py-2.5 px-3 text-center">
-								<span class="px-2 py-0.5 rounded text-[10px] font-bold {tx.channel === 'SHOPEE' ? 'bg-orange-100 text-orange-800' : 'bg-blue-100 text-blue-800'}">
-									{tx.channel === 'SHOPEE' ? 'Shopee' : 'Kasir Toko'}
+
+							<td class="py-2.5 px-2 whitespace-nowrap">
+								<button
+									type="button"
+									onclick={() => openTransactionDetail(tx)}
+									class="font-bold font-mono text-[11px] text-blue-700 hover:text-blue-900 hover:underline text-left cursor-pointer block"
+									title="Klik untuk membuka detail barang transaksi ini"
+								>
+									{tx.receipt_number}
+								</button>
+								<div class="flex items-center gap-1.5 mt-0.5">
+									<span class="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+										{tx.item_types_count || 0} jenis • {tx.total_qty || 0} qty
+									</span>
+									{#if tx.channel === 'SHOPEE'}
+										<span class="inline-block px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 text-[10px] font-bold">
+											Shopee
+										</span>
+									{/if}
+								</div>
+							</td>
+
+							<td class="py-2.5 px-2 text-center whitespace-nowrap">
+								<span class="inline-block px-2 py-0.5 rounded border text-[10px] font-black uppercase {getMethodPillClass(tx.payment_method)}">
+									{tx.payment_method}
 								</span>
+								{#if tx.payment_reference}
+									<div class="text-[10px] text-slate-500 mt-0.5 truncate max-w-[105px] mx-auto" title={tx.payment_reference}>
+										{tx.payment_reference}
+									</div>
+								{/if}
 							</td>
-							<td class="py-2.5 px-3 text-center text-slate-600">{tx.payment_method}</td>
-							<td class="py-2.5 px-3 text-slate-600 truncate max-w-[120px]">{tx.cashier_name}</td>
-							<td class="py-2.5 px-3 text-right font-bold text-slate-900 font-mono">{formatCurrency(tx.total_amount)}</td>
-							<td class="py-2.5 px-3 text-right text-slate-500 font-mono">{formatCurrency(tx.cogs || 0)}</td>
-							<td class="py-2.5 px-3 text-right font-bold text-emerald-700 font-mono">{formatCurrency(tx.gross_profit || 0)}</td>
+
+							<td class="py-2.5 px-2 text-slate-700 font-medium truncate max-w-[95px]" title={tx.cashier_name}>
+								{tx.cashier_name}
+							</td>
+
+							<td class="py-2.5 px-2 text-center whitespace-nowrap">
+								{#if tx.status === 'VOID'}
+									<span class="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black uppercase">
+										VOID
+									</span>
+								{:else}
+									<span class="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black uppercase">
+										SELESAI
+									</span>
+								{/if}
+							</td>
+
+							<td class="py-2.5 px-2 text-right font-bold font-mono text-[11px] whitespace-nowrap {tx.status === 'VOID' ? 'line-through text-slate-400' : 'text-slate-900'}">
+								{formatCurrency(tx.total_amount)}
+							</td>
+
+							<td class="py-2.5 px-2 text-right text-slate-500 font-mono text-[11px] whitespace-nowrap">
+								{formatCurrency(tx.cogs || 0)}
+							</td>
+
+							<td class="py-2.5 px-2 text-right font-bold font-mono text-[11px] whitespace-nowrap {tx.status === 'VOID' ? 'text-slate-400' : 'text-emerald-600'}">
+								{tx.status === 'VOID' ? formatCurrency(0) : formatCurrency(tx.gross_profit || 0)}
+							</td>
+
+							<td class="py-2.5 px-2 text-right whitespace-nowrap">
+								<button
+									type="button"
+									onclick={() => openTransactionDetail(tx)}
+									class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold transition-colors cursor-pointer"
+								>
+									<Eye class="w-3.5 h-3.5" />
+									<span>Lihat Detail</span>
+								</button>
+							</td>
 						</tr>
 					{:else}
 						<tr>
-							<td colspan="8" class="py-8 text-center text-slate-400">
-								Tidak ada transaksi yang cocok pada filter ini.
+							<td colspan="9" class="py-8 text-center text-slate-400">
+								Tidak ada transaksi yang cocok pada filter atau pencarian ini.
 							</td>
 						</tr>
 					{/each}
@@ -1063,13 +1275,14 @@
 			</table>
 		</div>
 
-		{#if filteredTransactions.length > 8}
+		{#if filteredTransactions.length > 10}
 			<div class="text-center pt-2 border-t border-slate-100">
 				<button
+					type="button"
 					onclick={() => (showAllTransactions = !showAllTransactions)}
 					class="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline py-1 px-3 rounded cursor-pointer"
 				>
-					{showAllTransactions ? 'Tampilkan Lebih Sedikit' : `Lihat Semua (${filteredTransactions.length} Transaksi)`}
+					{showAllTransactions ? 'Tampilkan Lebih Sedikit' : `Lihat Semua (${filteredTransactions.length} Struk)`}
 				</button>
 			</div>
 		{/if}
@@ -1181,7 +1394,7 @@
 					</button>
 
 					<button
-						onclick={() => window.print()}
+						onclick={printOfficialReport}
 						class="px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-black flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer"
 					>
 						<Printer class="w-3.5 h-3.5" />
@@ -1324,7 +1537,7 @@
 								</tr>
 							</thead>
 							<tbody class="divide-y divide-slate-200 font-mono">
-								{#each data.recentTransactions as tx, idx}
+								{#each completedTransactions as tx, idx}
 									<tr class="hover:bg-slate-50">
 										<td class="p-1.5 text-center text-slate-500 border-r border-slate-200">{idx + 1}</td>
 										<td class="p-1.5 text-slate-700 font-sans border-r border-slate-200">
@@ -1432,9 +1645,33 @@
 	</div>
 {/if}
 
+<!-- Modal Audit Detail Struk & Cetak Struk / A4 -->
+<TransactionDetailModal
+	open={isTxDetailOpen}
+	loading={isTxDetailLoading}
+	errorMessage={txDetailError}
+	detail={selectedTxDetail}
+	onClose={() => {
+		isTxDetailOpen = false;
+		txDetailError = '';
+	}}
+	onVoided={handleTransactionVoided}
+	onPrintModeChange={(mode) => {
+		activePrintMode = mode;
+	}}
+/>
+
 <style>
 	@media print {
-		:global(body) {
+		:global(html),
+		:global(body),
+		:global(main),
+		:global(.min-h-screen),
+		:global(.lg\:h-screen) {
+			height: auto !important;
+			min-height: 0 !important;
+			max-height: none !important;
+			overflow: visible !important;
 			background: white !important;
 			color: black !important;
 		}

@@ -1,6 +1,8 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { pool } from '$lib/server/db';
+import { pool, updateMemoryProductStock, voidMemoryTransaction } from '$lib/server/db';
+import { broadcastRealtimeEvent } from '$lib/server/realtime-hub';
+import { syncShopeeStock } from '$lib/server/shopee-service';
 
 export const POST: RequestHandler = async ({ params, locals }) => {
 	// 1. Verifikasi Akses: Hanya Manager / Owner yang boleh melakukan Void
@@ -17,9 +19,10 @@ export const POST: RequestHandler = async ({ params, locals }) => {
 	}
 
 	if (!client) {
+		voidMemoryTransaction(transactionId);
 		return json({
 			status: 'success',
-			message: `Transaksi berhasil di-VOID (Edge Mode).`
+			message: `Transaksi berhasil di-VOID (Mode Offline).`
 		});
 	}
 
@@ -51,24 +54,32 @@ export const POST: RequestHandler = async ({ params, locals }) => {
 		);
 
 		// 4. Proses pengembalian stok
+		const restoredProducts: Array<{ product_id: string; newStock: number; qty: number }> = [];
 		for (const detail of detailsRes.rows) {
 			// Update stok
-			await client.query(
-				`UPDATE products SET stock = stock + $1, updated_at = NOW() WHERE id = $2`,
+			const updRes = await client.query(
+				`UPDATE products SET stock = stock + $1, updated_at = NOW() WHERE id = $2 RETURNING stock`,
 				[detail.base_qty, detail.product_id]
 			);
+			const newStock = Number(updRes.rows[0]?.stock ?? 0);
+			restoredProducts.push({
+				product_id: detail.product_id,
+				newStock,
+				qty: Number(detail.base_qty || 0)
+			});
 
 			// Catat di ledger stock_movements
 			await client.query(
 				`INSERT INTO stock_movements (
 					id, store_id, product_id, reference_type, reference_id, qty_base_change, balance_after, unit_cost_snapshot, created_by, notes
-				) VALUES ($1, $2, $3, 'VOID', $4, $5, (SELECT stock FROM products WHERE id = $3), $6, $7, $8)`,
+				) VALUES ($1, $2, $3, 'VOID', $4, $5, $6, $7, $8, $9)`,
 				[
 					crypto.randomUUID(),
 					tx.store_id,
 					detail.product_id,
 					transactionId,
 					detail.base_qty, // Nilai positif karena stok kembali
+					newStock,
 					detail.cost_price_snapshot,
 					locals.user.id,
 					`VOID Transaksi: ${tx.receipt_number}`
@@ -99,6 +110,30 @@ export const POST: RequestHandler = async ({ params, locals }) => {
 		);
 
 		await client.query('COMMIT');
+
+		// Sinkronisasi stok & realtime SSE secara non-blocking setelah commit
+		for (const item of restoredProducts) {
+			updateMemoryProductStock(item.product_id, item.newStock);
+		}
+		if (restoredProducts.length > 0) {
+			syncShopeeStock(
+				restoredProducts.map((r) => ({ product_id: r.product_id, newStock: r.newStock }))
+			).catch((e: any) => console.error('[Shopee Sync Void Error]', e));
+
+			broadcastRealtimeEvent({
+				type: 'STOCK_CHANGED',
+				data: {
+					items: restoredProducts.map((r) => ({
+						productId: r.product_id,
+						qty: r.qty,
+						baseQty: r.qty,
+						newBalance: r.newStock
+					})),
+					timestamp: new Date().toISOString(),
+					message: `VOID Struk ${tx.receipt_number}: stok barang dikembalikan ke gudang`
+				}
+			});
+		}
 
 		return json({
 			status: 'success',
