@@ -3,12 +3,19 @@
 	import logoWebp from '$lib/assets/logo.webp';
 	import ThermalReceipt80mm from '$lib/components/ThermalReceipt80mm.svelte';
 	import PosTodayReceiptsModal from '$lib/components/PosTodayReceiptsModal.svelte';
+	import PosDrawerCashModal from '$lib/components/PosDrawerCashModal.svelte';
 	import {
 		DEFAULT_RECEIPT_STORE,
 		isSameWibDay,
 		type ReceiptStoreMeta,
 		type ThermalReceiptData
 	} from '$lib/services/receipt-print';
+	import {
+		OPENING_CASH_PRESETS,
+		calculateExpectedDrawerCash,
+		normalizeDrawerMovementType,
+		summarizeDrawerMovements
+	} from '$lib/services/drawer-cash';
 	import {
 		cart,
 		paymentMethod,
@@ -94,7 +101,7 @@
 		ChevronUp,
 		Pen
 	} from 'lucide-svelte';
-	import type { PettyCashExpense } from '$lib/types';
+	import type { DrawerCashMovementType, PettyCashExpense } from '$lib/types';
 
 
 	let { data } = $props();
@@ -205,22 +212,20 @@
 	let qrisQRString = $state('');
 	let isQrisSettled = $state(false);
 
-	// Petty Cash (Pengeluaran Kasir) State
-	const EXPENSE_CATEGORIES = [
-		{ label: 'Kantong / Plastik', emoji: '🛍️', desc: 'Beli plastik kresek' },
-		{ label: 'Ongkir / Ekspedisi', emoji: '🛵', desc: 'Bensin kurir / ongkir' }
-	];
-
+	// Kas Laci State (Refill Kembalian, Tukar Pecahan, & Kas Keluar)
 	let showExpenseModal = $state(false);
-	let expenseAmount = $state<number | null>(null);
-	let expenseCategory = $state('Kantong / Plastik');
-	let expenseNotes = $state('');
+	let drawerCashInitialTab = $state<DrawerCashMovementType>('CASH_IN');
 	let isSubmittingExpense = $state(false);
 	let dailyExpenses = $state<PettyCashExpense[]>([]);
 
+	function openDrawerCashModal(tab: DrawerCashMovementType = 'CASH_IN') {
+		drawerCashInitialTab = tab;
+		showExpenseModal = true;
+	}
+
 	// Tutup Kasir / Rekap Harian (Z-Report Shift) State
 	let showClosingModal = $state(false);
-	let startingCash = $state(250000); // Default Modal Awal Laci Rp 250.000
+	let startingCash = $state(400000); // Default Modal Awal Laci Rp 400.000 (pecahan kecil)
 	let isShiftOpen = $state(false);
 	let showOpeningModal = $state(false);
 	let countedPhysicalCash = $state<number | null>(null);
@@ -267,10 +272,12 @@
 		denomCoins = 0;
 	}
 
-	// Rekapitulasi Keuangan Shift
-	let totalExpenses = $derived(
-		dailyExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
-	);
+	// Rekapitulasi Keuangan Shift (Refill Kembalian, Tukar Pecahan, & Pengeluaran Kas)
+	let drawerCashSummary = $derived(summarizeDrawerMovements(dailyExpenses));
+	let totalCashIn = $derived(drawerCashSummary.totalCashIn);
+	let totalCashSwap = $derived(drawerCashSummary.totalCashSwap);
+	let cashSwapCount = $derived(drawerCashSummary.swapCount);
+	let totalExpenses = $derived(drawerCashSummary.totalCashOut);
 
 	let totalCashSales = $derived(
 		todayTransactions.reduce((sum, t) => {
@@ -303,31 +310,47 @@
 		todayTransactions.reduce((sum, t) => sum + (Number(t.total_amount ?? t.total) || 0), 0)
 	);
 
+	// Rumus Wajib di Laci: Modal Awal + Refill Kembalian + Tunai Masuk - Pengeluaran
+	// (Tukar Pecahan berdampak Rp 0 karena nominal masuk & keluar laci sama persis)
 	let expectedDrawerCash = $derived(
-		Math.max(0, startingCash + totalCashSales - totalExpenses)
+		calculateExpectedDrawerCash({
+			startingCash,
+			totalCashSales,
+			totalCashIn,
+			totalCashOut: totalExpenses
+		})
 	);
 
 	let cashDifference = $derived(
 		countedPhysicalCash !== null ? countedPhysicalCash - expectedDrawerCash : null
 	);
 
-	async function handleAddExpense() {
-		if (!expenseAmount || expenseAmount <= 0) {
-			displayActionableError('Nominal Pengeluaran Tidak Valid', 'Silakan masukkan nominal pengeluaran kasir di atas Rp 0.');
+	async function handleAddDrawerCashMovement(payload: {
+		movement_type: DrawerCashMovementType;
+		category: string;
+		amount: number;
+		notes: string;
+	}) {
+		if (!payload.amount || payload.amount <= 0) {
+			displayActionableError('Nominal Tidak Valid', 'Silakan masukkan nominal kas laci di atas Rp 0.');
 			return;
 		}
 
 		isSubmittingExpense = true;
-		const newExpense: PettyCashExpense = {
-			id: `exp-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`,
-			category: expenseCategory,
-			amount: expenseAmount,
-			notes: expenseNotes.trim() || expenseCategory,
+		const normalizedType = normalizeDrawerMovementType(payload.movement_type);
+		const prefix = normalizedType === 'CASH_IN' ? 'cin' : normalizedType === 'CASH_SWAP' ? 'swp' : 'exp';
+
+		const newEntry: PettyCashExpense = {
+			id: `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`,
+			movement_type: normalizedType,
+			category: payload.category,
+			amount: Math.round(payload.amount),
+			notes: payload.notes.trim() || payload.category,
 			cashier: cashierName,
 			created_at: new Date().toISOString()
 		};
 
-		dailyExpenses = [newExpense, ...dailyExpenses];
+		dailyExpenses = [newEntry, ...dailyExpenses];
 		if (typeof window !== 'undefined') {
 			localStorage.setItem('aneka_pos_expenses', JSON.stringify(dailyExpenses));
 		}
@@ -336,19 +359,17 @@
 			await fetch('/api/pos/expenses', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(newExpense)
+				body: JSON.stringify(newEntry)
 			});
 		} catch (e) {
-			console.warn('Expense saved locally', e);
+			console.warn('Drawer cash entry saved locally', e);
 		} finally {
 			isSubmittingExpense = false;
-			expenseAmount = null;
-			expenseNotes = '';
 		}
 	}
 
 	async function handleDeleteExpense(id: string) {
-		if (!confirm('Hapus catatan pengeluaran kasir ini?')) return;
+		if (!confirm('Hapus catatan mutasi kas laci ini?')) return;
 		dailyExpenses = dailyExpenses.filter(e => e.id !== id);
 		if (typeof window !== 'undefined') {
 			localStorage.setItem('aneka_pos_expenses', JSON.stringify(dailyExpenses));
@@ -426,12 +447,15 @@
 • Penjualan Transfer/Debit: ${formatCurrency(totalTransferSales)}
 ℹ️ _Catatan: Uang QRIS & Transfer langsung masuk ke rekening bank/ShopeePay toko (bukan di laci fisik)._
 
-*2. PENGELUARAN KAS TOKO (PETTY CASH):*
-• Total Kas Keluar: -${formatCurrency(totalExpenses)} (${dailyExpenses.length} kali)
-${dailyExpenses.length === 0 ? '  (Tidak ada pengeluaran kas)' : dailyExpenses.map(e => `  - ${e.category}: ${formatCurrency(e.amount)} (${e.notes || '-'})`).join('\n')}
+*2. MUTASI KAS LACI (REFILL, TUKAR & PENGELUARAN):*
+• (+) Refill Kembalian (Cash In): +${formatCurrency(totalCashIn)} (${drawerCashSummary.cashInEntries.length} kali)
+${drawerCashSummary.cashInEntries.length === 0 ? '' : drawerCashSummary.cashInEntries.map(e => `  - +${formatCurrency(e.amount)} (${e.notes || '-'})`).join('\n') + '\n'}• (⇄) Tukar Pecahan (Rp 0 selisih): ${cashSwapCount} kali (${formatCurrency(totalCashSwap)})
+${drawerCashSummary.cashSwapEntries.length === 0 ? '' : drawerCashSummary.cashSwapEntries.map(e => `  - ${formatCurrency(e.amount)}: ${e.notes || '-'}`).join('\n') + '\n'}• (-) Pengeluaran Kas Keluar: -${formatCurrency(totalExpenses)} (${drawerCashSummary.cashOutEntries.length} kali)
+${drawerCashSummary.cashOutEntries.length === 0 ? '  (Tidak ada pengeluaran kas)' : drawerCashSummary.cashOutEntries.map(e => `  - ${e.category}: -${formatCurrency(e.amount)} (${e.notes || '-'})`).join('\n')}
 
 *3. HITUNGAN UANG LACI KASIR:*
 • Modal Awal Laci: ${formatCurrency(startingCash)}
+• (+) Refill Kembalian: +${formatCurrency(totalCashIn)}
 • (+) Penjualan Tunai: +${formatCurrency(totalCashSales)}
 • (-) Kas Pengeluaran: -${formatCurrency(totalExpenses)}
 ========================================
@@ -456,6 +480,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			const payload = {
 				cashier_name: cashierName,
 				starting_cash: startingCash,
+				total_cash_in: totalCashIn,
+				total_cash_swap: totalCashSwap,
+				cash_swap_count: cashSwapCount,
 				total_cash_sales: totalCashSales,
 				total_qris_sales: totalQrisSales,
 				total_transfer_sales: totalTransferSales,
@@ -1471,6 +1498,14 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 	// Keyboard Shortcuts
 	function handleGlobalKeys(e: KeyboardEvent) {
+		if (showExpenseModal) {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				showExpenseModal = false;
+				barcodeInput?.focus();
+			}
+			return;
+		}
 		if (showTodayReceiptsModal) {
 			if (e.key === 'Escape') {
 				e.preventDefault();
@@ -1567,7 +1602,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				
 				const savedStartingCash = localStorage.getItem('aneka_pos_starting_cash');
 				if (savedStartingCash) {
-					startingCash = Number(savedStartingCash) || 250000;
+					startingCash = Number(savedStartingCash) || 400000;
 				}
 				const savedOwnerWa = localStorage.getItem('aneka_pos_owner_wa');
 				if (savedOwnerWa) {
@@ -1738,21 +1773,22 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 		<!-- Right Shortcuts & Profile -->
 		<div class="flex items-center gap-1.5 sm:gap-2.5 text-xs shrink-0">
-			<!-- Tombol 1: Catat Pengeluaran Toko (Petty Cash) -->
+			<!-- Tombol 1: Kas Laci (Refill Kembalian, Tukar Pecahan, Kas Keluar) -->
 			<button
-				onclick={() => (showExpenseModal = true)}
-				class="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 transition-all font-semibold shadow-xs cursor-pointer active:scale-95 group"
-				title="Catat Pengeluaran Toko / Kas Keluar Laci (F9)"
+				type="button"
+				onclick={() => openDrawerCashModal('CASH_IN')}
+				class="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 transition-all font-semibold shadow-xs cursor-pointer active:scale-95 group"
+				title="Kas Laci: Refill Kembalian, Tukar Pecahan & Kas Keluar (F9)"
 			>
-				<div class="p-1 bg-amber-200/80 rounded-md text-amber-800 group-hover:bg-amber-300 transition-colors">
-					<Wallet class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-800 shrink-0" />
+				<div class="p-1 bg-emerald-100 border border-emerald-200 rounded-md text-emerald-700 group-hover:bg-emerald-200/70 transition-colors">
+					<Wallet class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-700 shrink-0" />
 				</div>
 				<div class="text-left">
-					<span class="text-[8px] sm:text-[9px] text-amber-700 font-bold block leading-none tracking-wide">KAS KELUAR</span>
-					<span class="text-[11px] sm:text-xs font-black leading-tight block text-amber-950">Pengeluaran</span>
+					<span class="text-[8px] sm:text-[9px] text-emerald-700 font-bold block leading-none tracking-wide">REFILL • KELUAR</span>
+					<span class="text-[11px] sm:text-xs font-black leading-tight block text-slate-900">Kas Laci</span>
 				</div>
 				{#if dailyExpenses.length > 0}
-					<span class="ml-0.5 px-1.5 py-0.5 text-[9px] sm:text-[10px] bg-amber-600 text-white rounded-full font-bold shadow-2xs">
+					<span class="ml-0.5 px-1.5 py-0.5 text-[9px] sm:text-[10px] bg-emerald-600 text-white rounded-full font-bold shadow-2xs">
 						{dailyExpenses.length}
 					</span>
 				{/if}
@@ -2629,211 +2665,60 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	</div>
 {/if}
 
-<!-- Modal Catat Pengeluaran Toko (Petty Cash) -->
-{#if showExpenseModal}
-	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
-		<div class="pos-panel bg-white border-slate-300 w-full max-w-lg max-h-[92vh] overflow-y-auto p-4 sm:p-5 space-y-4 shadow-2xl">
-			<!-- Modal Header -->
-			<div class="flex justify-between items-center pb-2.5 border-b border-slate-200">
-				<div class="flex items-center gap-2.5">
-					<div class="p-2.5 bg-amber-100 text-amber-800 rounded-xl border border-amber-300 shadow-2xs">
-						<Wallet class="w-5 h-5 text-amber-700" />
-					</div>
-					<div>
-						<h3 class="font-black text-slate-900 text-sm sm:text-base flex items-center gap-2">
-							<span>Kas Pengeluaran Toko</span>
-							<span class="text-[10px] font-semibold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">Petty Cash</span>
-						</h3>
-						<p class="text-[11px] text-slate-500">Uang keluar dari laci kasir untuk belanja operasional toko</p>
-					</div>
-				</div>
-				<button onclick={() => (showExpenseModal = false)} class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg text-lg cursor-pointer hover:bg-slate-100 transition-colors">✕</button>
-			</div>
-
-			<!-- Input Form -->
-			<div class="space-y-3.5 bg-gradient-to-b from-amber-50/70 to-orange-50/40 p-3.5 sm:p-4 rounded-xl border border-amber-200">
-				<!-- Kategori Pilihan Cepat dengan Emoji Ramah -->
-				<div>
-					<div class="flex justify-between items-center mb-1.5">
-						<span class="block text-slate-800 font-bold text-xs">PILIH KEPERLUAN BELANJA:</span>
-						<span class="text-[10px] text-slate-500 font-mono">Pilih tombol di bawah</span>
-					</div>
-					<div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
-						{#each EXPENSE_CATEGORIES as cat}
-							<button
-								type="button"
-								onclick={() => (expenseCategory = cat.label)}
-								class="p-2 sm:p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between {expenseCategory === cat.label
-									? 'bg-amber-600 text-white border-amber-700 ring-2 ring-amber-400 shadow-xs'
-									: 'bg-white text-slate-800 border-slate-200 hover:bg-amber-50 hover:border-amber-300 shadow-2xs'}"
-							>
-								<span class="text-xl mb-1">{cat.emoji}</span>
-								<div>
-									<span class="font-bold text-[11px] sm:text-xs block leading-tight">{cat.label}</span>
-									<span class="text-[9px] sm:text-[10px] opacity-80 block truncate mt-0.5">{cat.desc}</span>
-								</div>
-							</button>
-						{/each}
-					</div>
-				</div>
-
-				<!-- Nominal Pengeluaran -->
-				<div class="bg-white p-3 rounded-xl border border-amber-200 shadow-2xs space-y-2">
-					<div class="flex justify-between items-center">
-						<label for="pos-expense-amount" class="text-slate-800 font-bold text-xs">
-							JUMLAH UANG KELUAR (RP):
-						</label>
-						{#if expenseAmount && expenseAmount > 0}
-							<span class="text-xs font-mono font-black text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md">
-								{formatCurrency(expenseAmount)}
-							</span>
-						{/if}
-					</div>
-					<div class="relative">
-						<span class="absolute left-3 top-2.5 text-slate-400 font-mono font-bold text-base">Rp</span>
-						<input
-							id="pos-expense-amount"
-							type="number"
-							min="500"
-							step="500"
-							bind:value={expenseAmount}
-							placeholder="Ketik nominal uang, misal: 25000"
-							class="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-amber-600 text-slate-900 font-mono text-base sm:text-lg font-black"
-						/>
-					</div>
-					<!-- Tombol Cepat Tambah Nominal -->
-					<div class="flex flex-wrap items-center gap-1.5 pt-1">
-						<span class="text-[10px] text-slate-500 font-semibold mr-0.5">Tambah:</span>
-						{#each [5000, 10000, 20000, 50000, 100000] as chip}
-							<button
-								type="button"
-								onclick={() => (expenseAmount = (expenseAmount || 0) + chip)}
-								class="px-2 py-1 text-[11px] bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 rounded-md font-mono font-bold transition-colors cursor-pointer active:scale-95"
-							>
-								+{new Intl.NumberFormat('id-ID').format(chip)}
-							</button>
-						{/each}
-						<button
-							type="button"
-							onclick={() => (expenseAmount = null)}
-							class="px-2 py-1 text-[11px] bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-600 rounded-md font-medium transition-colors cursor-pointer ml-auto"
-						>
-							Reset
-						</button>
-					</div>
-				</div>
-
-				<!-- Keterangan Tambahan -->
-				<div>
-					<label for="pos-expense-notes" class="block text-slate-800 font-bold mb-1 text-xs">
-						KETERANGAN / CATATAN (OPSIONAL):
-					</label>
-					<input
-						id="pos-expense-notes"
-						type="text"
-						bind:value={expenseNotes}
-						placeholder="Misal: Beli 2 pack kresek tebal di warung sebelah..."
-						class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-amber-600 text-slate-900 text-xs"
-					/>
-				</div>
-
-				<!-- Tombol Simpan -->
-				<button
-					onclick={handleAddExpense}
-					disabled={isSubmittingExpense || !expenseAmount || expenseAmount <= 0}
-					class="w-full py-2.5 sm:py-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer active:scale-[0.99]"
-				>
-					{#if isSubmittingExpense}
-						<RefreshCw class="w-4 h-4 animate-spin" />
-						<span>Menyimpan ke Database...</span>
-					{:else}
-						<Plus class="w-4 h-4" />
-						<span>Simpan Kas Keluar (-{formatCurrency(expenseAmount || 0)})</span>
-					{/if}
-				</button>
-			</div>
-
-			<!-- Riwayat Pengeluaran Hari Ini -->
-			<div class="space-y-2 pt-1">
-				<div class="flex justify-between items-center">
-					<h4 class="font-bold text-xs text-slate-800 flex items-center gap-1.5">
-						<span>Riwayat Kas Keluar Hari Ini</span>
-						<span class="px-2 py-0.5 text-[10px] bg-slate-100 text-slate-700 border border-slate-200 rounded-full font-bold">
-							{dailyExpenses.length} catatan
-						</span>
-					</h4>
-					<span class="font-mono text-xs font-bold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded">
-						Total: -{formatCurrency(totalExpenses)}
-					</span>
-				</div>
-
-				{#if dailyExpenses.length === 0}
-					<div class="p-5 bg-slate-50 border border-slate-200 rounded-xl text-center space-y-1">
-						<p class="text-xs font-bold text-slate-700">Belum ada pengeluaran kas dicatat hari ini</p>
-						<p class="text-[11px] text-slate-400">Semua uang tunai hasil penjualan masih utuh di laci kasir.</p>
-					</div>
-				{:else}
-					<div class="max-h-48 overflow-y-auto space-y-1.5 custom-scrollbar pr-1">
-						{#each dailyExpenses as exp}
-							<div class="p-2.5 sm:p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between text-xs hover:border-slate-300 transition-colors shadow-2xs">
-								<div class="min-w-0 flex-1 pr-3">
-									<div class="flex items-center gap-2">
-										<span class="font-bold text-slate-900 truncate">{exp.category}</span>
-										<span class="text-[10px] text-slate-400 font-mono shrink-0 bg-slate-100 px-1.5 py-0.2 rounded">
-											{new Date(exp.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-										</span>
-									</div>
-									<p class="text-[11px] text-slate-500 truncate mt-0.5">{exp.notes || '-'}</p>
-								</div>
-								<div class="flex items-center gap-2.5 shrink-0">
-									<span class="font-mono font-bold text-red-600 text-sm">-{formatCurrency(exp.amount)}</span>
-									<button
-										onclick={() => handleDeleteExpense(exp.id)}
-										class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors rounded-lg cursor-pointer"
-										title="Hapus pengeluaran ini"
-									>
-										<Trash2 class="w-4 h-4" />
-									</button>
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</div>
-
-			<!-- Footer -->
-			<div class="pt-2 border-t border-slate-200 flex justify-end">
-				<button
-					onclick={() => (showExpenseModal = false)}
-					class="px-5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
-				>
-					Tutup
-				</button>
-			</div>
-		</div>
-	</div>
-{/if}
+<!-- Modal Kas Laci: Refill Kembalian (Cash In), Tukar Pecahan (Cash Swap), & Kas Keluar -->
+<PosDrawerCashModal
+	open={showExpenseModal}
+	entries={dailyExpenses}
+	{expectedDrawerCash}
+	isSubmitting={isSubmittingExpense}
+	initialTab={drawerCashInitialTab}
+	onClose={() => {
+		showExpenseModal = false;
+		barcodeInput?.focus();
+	}}
+	onSubmit={handleAddDrawerCashMovement}
+	onDelete={handleDeleteExpense}
+/>
 
 
 <!-- Modal Buka Kasir -->
 {#if showOpeningModal}
-	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
-		<div class="bg-white rounded-2xl w-full max-w-md shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-			<div class="p-5 border-b border-slate-100 bg-blue-50/50">
-				<h3 class="font-black text-blue-900 text-xl flex items-center gap-2">
-					<Store class="w-6 h-6 text-blue-600" /> Buka Shift Kasir Baru
+	<div class="pos-modal-overlay fixed inset-0 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center z-[100] p-4 print:hidden">
+		<div class="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+			<div class="p-5 border-b border-slate-200 bg-slate-50">
+				<h3 class="font-black text-slate-900 text-lg flex items-center gap-2">
+					<Store class="w-5 h-5 text-blue-600" /> Buka Shift Kasir Baru
 				</h3>
-				<p class="text-slate-500 text-xs mt-1 font-medium">Sistem mewajibkan pencatatan modal awal laci sebelum transaksi pertama.</p>
+				<p class="text-slate-500 text-xs mt-1 font-medium">Catat modal awal laci (khususnya uang kembalian pecahan kecil) sebelum transaksi pertama.</p>
 			</div>
 			
 			<div class="p-5 space-y-4">
 				<div>
-					<label class="block text-slate-700 font-bold mb-1.5 text-xs">Uang Kas Modal Awal (Laci)</label>
+					<label for="pos-opening-cash" class="block text-slate-700 font-bold mb-1.5 text-xs">Uang Kas Modal Awal (Laci)</label>
 					<div class="relative">
 						<span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 font-bold">Rp</span>
-						<input type="number" bind:value={startingCash} class="w-full pl-9 pr-4 py-3 bg-slate-50 border border-slate-200 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 rounded-xl font-mono font-bold text-lg outline-none transition-all" />
+						<input id="pos-opening-cash" type="number" bind:value={startingCash} class="w-full pl-9 pr-4 py-3 bg-slate-50 border border-slate-300 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl font-mono font-bold text-lg outline-none transition-all text-slate-900" />
 					</div>
-					<p class="text-[10px] text-amber-600 mt-1.5 flex items-center gap-1 font-medium"><AlertCircle class="w-3 h-3"/> Default disarankan Rp 250.000 untuk kembalian kasir.</p>
+
+					<!-- Preset Modal Awal Cepat -->
+					<div class="grid grid-cols-3 gap-1.5 mt-2">
+						{#each OPENING_CASH_PRESETS as opt}
+							<button
+								type="button"
+								onclick={() => (startingCash = opt.amount)}
+								class="px-2 py-1.5 rounded-lg border text-center transition-colors cursor-pointer {startingCash === opt.amount
+									? 'bg-blue-50 border-blue-400 text-blue-800 font-bold'
+									: 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}"
+							>
+								<span class="block text-[11px] font-mono font-bold">{opt.label}</span>
+								<span class="block text-[9px] text-slate-500">{opt.hint}</span>
+							</button>
+						{/each}
+					</div>
+					<p class="text-[11px] text-slate-500 mt-2 flex items-start gap-1.5">
+						<AlertCircle class="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5"/>
+						<span>Siapkan pecahan kecil (2rb/5rb/10rb). Jika siang habis, gunakan tombol <strong>Kas Laci → Refill Receh</strong> tanpa perlu tutup shift.</span>
+					</p>
 				</div>
 				
 				<button 
@@ -2844,7 +2729,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 						isShiftOpen = true;
 						showOpeningModal = false;
 					}}
-					class="w-full bg-blue-600 hover:bg-blue-700 text-white font-black text-sm py-3.5 rounded-xl transition-colors shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 mt-4 cursor-pointer active:scale-95">
+					class="w-full bg-blue-600 hover:bg-blue-700 text-white font-black text-sm py-3 rounded-xl transition-colors shadow-xs flex items-center justify-center gap-2 cursor-pointer active:scale-95">
 					<CheckCircle2 class="w-5 h-5" /> BUKA KASIR SEKARANG
 				</button>
 			</div>
@@ -2854,19 +2739,19 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 <!-- Modal Tutup Kasir / Rekap Harian Shift (Z-Report) -->
 {#if showClosingModal}
-	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
-		<div class="pos-panel bg-white border-slate-300 w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 space-y-5 shadow-2xl">
+	<div class="pos-modal-overlay fixed inset-0 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4 print:hidden">
+		<div class="pos-panel bg-white border-slate-200 w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 space-y-5 shadow-xl">
 			
 			<!-- Modal Header -->
 			<div class="flex justify-between items-center pb-3 border-b border-slate-200">
 				<div class="flex items-center gap-3">
-					<div class="p-2.5 bg-red-100 text-red-800 rounded-xl border border-red-300 shadow-2xs">
-						<CheckCheck class="w-6 h-6 text-red-700" />
+					<div class="p-2.5 bg-red-50 text-red-700 rounded-xl border border-red-200">
+						<CheckCheck class="w-6 h-6 text-red-600" />
 					</div>
 					<div>
 						<h3 class="font-black text-slate-900 text-base sm:text-lg flex items-center gap-2">
 							<span>Tutup Kasir & Rekap Shift</span>
-							<span class="text-[10px] font-semibold text-blue-800 bg-blue-100 border border-blue-300 px-2 py-0.5 rounded-full">Z-Report</span>
+							<span class="text-[10px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">Z-Report</span>
 						</h3>
 						<p class="text-[11px] text-slate-500 font-mono mt-0.5">
 							Kasir: <strong class="text-slate-800">{cashierName}</strong> &bull; {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}
@@ -2876,22 +2761,52 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				<button onclick={() => (showClosingModal = false)} class="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl text-xl cursor-pointer transition-colors">✕</button>
 			</div>
 
-			<!-- BAGIAN UTAMA: FOKUS MENGHITUNG UANG LACI -->
-			<div class="p-4 sm:p-5 bg-blue-50/50 border-2 border-blue-100 rounded-2xl space-y-4">
+			<!-- BAGIAN UTAMA: FOKUS MENGHITUNG UANG LACI (Tema Terang & Kontras Tinggi) -->
+			<div class="p-4 sm:p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
 				
-				<!-- Target Wajib di Laci -->
-				<div class="flex flex-col sm:flex-row justify-between items-center bg-gradient-to-r from-blue-900 to-indigo-950 p-4 sm:p-5 rounded-xl text-white shadow-lg gap-4">
-					<div>
-						<span class="text-[11px] text-amber-300 font-black block tracking-wider uppercase mb-1.5 opacity-90">TARGET UANG TUNAI WAJIB DI LACI:</span>
-						<span class="text-[11px] text-blue-200 block leading-relaxed font-medium">
-							Modal Awal Pagi <strong class="text-white">({formatCurrency(startingCash)})</strong><br/>
-							+ Penjualan Tunai <strong class="text-white">({formatCurrency(totalCashSales)})</strong><br/>
-							- Kas Keluar <strong class="text-white">({formatCurrency(totalExpenses)})</strong>
-						</span>
+				<!-- Target Wajib di Laci (Desain Cerah, Rapi, Tanpa Warna Gelap/Ungu) -->
+				<div class="bg-white border-2 border-slate-200 p-4 sm:p-5 rounded-xl shadow-2xs space-y-3">
+					<div class="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+						<div>
+							<span class="text-[11px] text-slate-500 font-black block tracking-wider uppercase mb-1.5">
+								TARGET UANG TUNAI WAJIB DI LACI
+							</span>
+							<div class="text-xs text-slate-600 space-y-1 font-medium">
+								<div class="flex items-center gap-2">
+									<span class="w-36 text-slate-500">Modal Awal Pagi</span>
+									<strong class="font-mono text-slate-900">{formatCurrency(startingCash)}</strong>
+								</div>
+								<div class="flex items-center gap-2">
+									<span class="w-36 text-emerald-700">(+) Refill Kembalian</span>
+									<strong class="font-mono text-emerald-700">+{formatCurrency(totalCashIn)}</strong>
+								</div>
+								<div class="flex items-center gap-2">
+									<span class="w-36 text-blue-700">(+) Penjualan Tunai</span>
+									<strong class="font-mono text-blue-700">+{formatCurrency(totalCashSales)}</strong>
+								</div>
+								<div class="flex items-center gap-2">
+									<span class="w-36 text-rose-600">(-) Kas Keluar</span>
+									<strong class="font-mono text-rose-600">-{formatCurrency(totalExpenses)}</strong>
+								</div>
+							</div>
+						</div>
+
+						<div class="text-left sm:text-right bg-emerald-50/70 border border-emerald-200 px-4 py-3 rounded-xl shrink-0">
+							<span class="block text-[10px] font-bold uppercase tracking-wider text-emerald-700">Wajib Ada di Laci</span>
+							<span class="text-2xl sm:text-3xl font-black text-slate-900 font-mono tracking-tight">
+								{formatCurrency(expectedDrawerCash)}
+							</span>
+						</div>
 					</div>
-					<div class="text-center sm:text-right bg-black/40 px-5 py-3 rounded-xl border border-white/10 shadow-inner">
-						<span class="text-3xl sm:text-4xl font-black text-amber-400 font-mono tracking-tight">{formatCurrency(expectedDrawerCash)}</span>
-					</div>
+
+					{#if cashSwapCount > 0}
+						<div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-800 bg-sky-50/70 border border-sky-200 rounded-lg px-3 py-2">
+							<span>
+								<strong>Audit Tukar Pecahan:</strong> {cashSwapCount}× tukar uang besar ke receh (total <strong class="font-mono">{formatCurrency(totalCashSwap)}</strong>)
+							</span>
+							<span class="font-mono font-bold text-sky-700">Dampak Saldo: Rp 0</span>
+						</div>
+					{/if}
 				</div>
 
 				<!-- Kalkulator Hitung Pecahan (Opsional & Disederhanakan) -->
@@ -3002,10 +2917,10 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 							<span class="text-sm font-black text-slate-900 font-mono block mt-0.5">{formatCurrency(totalGrossSales)}</span>
 							<span class="text-[10px] text-slate-500 mt-1 block">Dari {todayTransactions.length} Struk Selesai</span>
 						</div>
-						<div class="p-3 bg-purple-50 border border-purple-200 rounded-lg">
-							<span class="text-[10px] text-purple-700 font-bold block uppercase tracking-wide">Non-Tunai (QRIS/Trf)</span>
-							<span class="text-sm font-black text-purple-950 font-mono block mt-0.5">{formatCurrency(totalQrisSales + totalTransferSales)}</span>
-							<span class="text-[10px] text-purple-700 leading-tight block mt-1 font-medium">Uang ini masuk ke rekening bank otomatis.</span>
+						<div class="p-3 bg-sky-50 border border-sky-200 rounded-lg">
+							<span class="text-[10px] text-sky-700 font-bold block uppercase tracking-wide">Non-Tunai (QRIS/Trf)</span>
+							<span class="text-sm font-black text-slate-900 font-mono block mt-0.5">{formatCurrency(totalQrisSales + totalTransferSales)}</span>
+							<span class="text-[10px] text-sky-700 leading-tight block mt-1 font-medium">Uang ini masuk ke rekening bank otomatis.</span>
 						</div>
 					</div>
 				</div>
@@ -3075,12 +2990,40 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		<div class="flex justify-between"><span>• Penjualan Transfer:</span><span>{formatCurrency(totalTransferSales)}</span></div>
 	</div>
 
-	{#if dailyExpenses.length > 0}
+	{#if drawerCashSummary.cashInEntries.length > 0}
 		<div class="text-[10px] space-y-0.5 border-b border-black border-dashed py-1">
-			<div class="flex justify-between font-bold"><span>KAS PENGELUARAN ({dailyExpenses.length})</span></div>
-			{#each dailyExpenses as exp}
+			<div class="flex justify-between font-bold"><span>REFILL KEMBALIAN ({drawerCashSummary.cashInEntries.length})</span></div>
+			{#each drawerCashSummary.cashInEntries as cin}
 				<div class="flex justify-between text-[9px]">
-					<span class="truncate max-w-[120px]">{exp.category}</span>
+					<span class="truncate max-w-[130px]">{cin.notes || cin.category}</span>
+					<span>+{formatCurrency(cin.amount)}</span>
+				</div>
+			{/each}
+			<div class="flex justify-between font-bold pt-0.5">
+				<span>Total Refill Kembalian:</span>
+				<span>+{formatCurrency(totalCashIn)}</span>
+			</div>
+		</div>
+	{/if}
+
+	{#if drawerCashSummary.cashSwapEntries.length > 0}
+		<div class="text-[10px] space-y-0.5 border-b border-black border-dashed py-1">
+			<div class="flex justify-between font-bold"><span>TUKAR PECAHAN ({cashSwapCount}x • Rp 0)</span></div>
+			{#each drawerCashSummary.cashSwapEntries as swp}
+				<div class="flex justify-between text-[9px]">
+					<span class="truncate max-w-[130px]">{swp.notes || swp.category}</span>
+					<span>{formatCurrency(swp.amount)}</span>
+				</div>
+			{/each}
+		</div>
+	{/if}
+
+	{#if drawerCashSummary.cashOutEntries.length > 0}
+		<div class="text-[10px] space-y-0.5 border-b border-black border-dashed py-1">
+			<div class="flex justify-between font-bold"><span>KAS PENGELUARAN ({drawerCashSummary.cashOutEntries.length})</span></div>
+			{#each drawerCashSummary.cashOutEntries as exp}
+				<div class="flex justify-between text-[9px]">
+					<span class="truncate max-w-[130px]">{exp.category}</span>
 					<span>-{formatCurrency(exp.amount)}</span>
 				</div>
 			{/each}
@@ -3094,6 +3037,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	<div class="text-[10px] space-y-0.5 border-b border-black border-dashed py-1">
 		<div class="flex justify-between font-bold"><span>REKONSILIASI KAS LACI</span></div>
 		<div class="flex justify-between"><span>Modal Awal:</span><span>{formatCurrency(startingCash)}</span></div>
+		{#if totalCashIn > 0}
+			<div class="flex justify-between"><span>(+) Refill Kembalian:</span><span>+{formatCurrency(totalCashIn)}</span></div>
+		{/if}
 		<div class="flex justify-between"><span>(+) Tunai Masuk:</span><span>+{formatCurrency(totalCashSales)}</span></div>
 		<div class="flex justify-between"><span>(-) Pengeluaran:</span><span>-{formatCurrency(totalExpenses)}</span></div>
 		<div class="flex justify-between font-bold text-xs pt-0.5 border-t border-black border-dotted">

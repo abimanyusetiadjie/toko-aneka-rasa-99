@@ -102,8 +102,11 @@ export interface ShopeeOrder {
 	updated_at: string;
 }
 
+export type DrawerCashMovementType = 'CASH_OUT' | 'CASH_IN' | 'CASH_SWAP';
+
 export interface PettyCashExpense {
 	id: string;
+	movement_type?: DrawerCashMovementType;
 	category: string;
 	amount: number;
 	notes: string;
@@ -115,6 +118,9 @@ export interface ShiftClosingSummary {
 	closed_at: string;
 	cashier_name: string;
 	starting_cash: number;
+	total_cash_in?: number;
+	total_cash_swap?: number;
+	cash_swap_count?: number;
 	total_gross_sales: number;
 	total_cash_sales: number;
 	total_qris_sales: number;

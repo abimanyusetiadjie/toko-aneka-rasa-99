@@ -20,6 +20,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	const cashierName = body.cashier_name || locals.user?.full_name || 'Kasir';
 	const startingCash = Number(body.starting_cash) || 0;
+	const totalCashIn = Number(body.total_cash_in) || 0;
+	const totalCashSwap = Number(body.total_cash_swap) || 0;
+	const cashSwapCount = Number(body.cash_swap_count) || 0;
 	const totalCashSales = Number(body.total_cash_sales) || 0;
 	const totalQrisSales = Number(body.total_qris_sales) || 0;
 	const totalTransferSales = Number(body.total_transfer_sales) || 0;
@@ -32,6 +35,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		id: body.id || `shift-${Date.now().toString().slice(-8)}`,
 		cashier_name: cashierName,
 		starting_cash: startingCash,
+		total_cash_in: totalCashIn,
+		total_cash_swap: totalCashSwap,
+		cash_swap_count: cashSwapCount,
 		total_cash_sales: totalCashSales,
 		total_qris_sales: totalQrisSales,
 		total_transfer_sales: totalTransferSales,

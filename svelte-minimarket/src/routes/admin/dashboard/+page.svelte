@@ -1310,6 +1310,7 @@
 							<th class="py-3 px-4">Waktu Tutup</th>
 							<th class="py-3 px-4">Kasir</th>
 							<th class="py-3 px-4 text-right">Modal Awal</th>
+							<th class="py-3 px-4 text-right text-emerald-700">Refill Receh</th>
 							<th class="py-3 px-4 text-right">Tunai Masuk</th>
 							<th class="py-3 px-4 text-right text-red-600">Pengeluaran</th>
 							<th class="py-3 px-4 text-right font-black">Wajib di Laci</th>
@@ -1332,6 +1333,18 @@
 									</div>
 								</td>
 								<td class="py-3 px-4 text-right font-mono text-slate-600">{Number(shift.starting_cash).toLocaleString('id-ID')}</td>
+								<td class="py-3 px-4 text-right font-mono">
+									{#if Number(shift.total_cash_in || 0) > 0}
+										<span class="text-emerald-700 font-bold">+{Number(shift.total_cash_in).toLocaleString('id-ID')}</span>
+									{:else}
+										<span class="text-slate-400">-</span>
+									{/if}
+									{#if Number(shift.cash_swap_count || 0) > 0}
+										<span class="block text-[10px] text-sky-700 font-sans font-semibold">
+											Tukar {shift.cash_swap_count}× ({Number(shift.total_cash_swap || 0).toLocaleString('id-ID')})
+										</span>
+									{/if}
+								</td>
 								<td class="py-3 px-4 text-right font-mono text-emerald-700 font-semibold">+{Number(shift.total_cash_sales).toLocaleString('id-ID')}</td>
 								<td class="py-3 px-4 text-right font-mono text-red-600">-{Number(shift.total_expenses).toLocaleString('id-ID')}</td>
 								<td class="py-3 px-4 text-right font-mono font-black text-blue-900 bg-blue-50/30">{Number(shift.expected_drawer_cash).toLocaleString('id-ID')}</td>
@@ -1580,6 +1593,7 @@
 										<th class="p-1.5 text-center border-r border-slate-300 w-8">No</th>
 										<th class="p-1.5 text-left border-r border-slate-300">Tutup Shift</th>
 										<th class="p-1.5 text-left border-r border-slate-300">Kasir</th>
+										<th class="p-1.5 text-right border-r border-slate-300">Refill Receh</th>
 										<th class="p-1.5 text-right border-r border-slate-300">Penjualan Kasir</th>
 										<th class="p-1.5 text-right border-r border-slate-300">Pengeluaran</th>
 										<th class="p-1.5 text-right border-r border-slate-300">Wajib Laci</th>
@@ -1595,6 +1609,7 @@
 												{new Date(shift.closed_at).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' })} {new Date(shift.closed_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
 											</td>
 											<td class="p-1.5 text-left font-sans text-slate-600 border-r border-slate-200 truncate max-w-[90px]">{shift.cashier_name.split(' ')[0]}</td>
+											<td class="p-1.5 text-right text-emerald-700 border-r border-slate-200">{Number(shift.total_cash_in || 0) > 0 ? `+${Number(shift.total_cash_in).toLocaleString('id-ID')}` : '-'}</td>
 											<td class="p-1.5 text-right text-slate-900 border-r border-slate-200">{Number(shift.total_cash_sales).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-red-700 border-r border-slate-200">{Number(shift.total_expenses).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-blue-800 font-bold border-r border-slate-200">{Number(shift.expected_drawer_cash).toLocaleString('id-ID')}</td>

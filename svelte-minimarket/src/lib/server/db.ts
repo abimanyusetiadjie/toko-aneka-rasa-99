@@ -1234,6 +1234,7 @@ export function voidMemoryTransaction(txId: string) {
 export let memoryExpenses: any[] = [
 	{
 		id: 'exp-001',
+		movement_type: 'CASH_OUT',
 		category: 'Kantong Kresek / Plastik',
 		amount: 25000,
 		notes: 'Kresek tebal 2 pack ukuran 35 (Warung Sebelah)',
@@ -1242,6 +1243,7 @@ export let memoryExpenses: any[] = [
 	},
 	{
 		id: 'exp-002',
+		movement_type: 'CASH_OUT',
 		category: 'Galon Air / Minum',
 		amount: 10000,
 		notes: 'Isi ulang galon Aqua kasir & toko',
@@ -1249,6 +1251,8 @@ export let memoryExpenses: any[] = [
 		created_at: new Date(Date.now() - 3600000).toISOString()
 	}
 ];
+
+export let memoryClosedShifts: any[] = [];
 
 export function recordMemoryExpense(expense: any) {
 	memoryExpenses.unshift(expense);
@@ -1270,17 +1274,22 @@ export async function ensurePosTablesExist() {
 			await client.query(`
 				CREATE TABLE IF NOT EXISTS pos_expenses (
 					id TEXT PRIMARY KEY,
+					movement_type TEXT NOT NULL DEFAULT 'CASH_OUT',
 					category TEXT NOT NULL,
 					amount NUMERIC NOT NULL,
 					notes TEXT DEFAULT '',
 					cashier TEXT NOT NULL,
 					created_at TIMESTAMPTZ DEFAULT NOW()
 				);
+				ALTER TABLE pos_expenses ADD COLUMN IF NOT EXISTS movement_type TEXT NOT NULL DEFAULT 'CASH_OUT';
 
 				CREATE TABLE IF NOT EXISTS pos_shifts (
 					id TEXT PRIMARY KEY,
 					cashier_name TEXT NOT NULL,
 					starting_cash NUMERIC NOT NULL,
+					total_cash_in NUMERIC NOT NULL DEFAULT 0,
+					total_cash_swap NUMERIC NOT NULL DEFAULT 0,
+					cash_swap_count INT NOT NULL DEFAULT 0,
 					total_cash_sales NUMERIC NOT NULL,
 					total_qris_sales NUMERIC NOT NULL,
 					total_transfer_sales NUMERIC NOT NULL,
@@ -1293,6 +1302,9 @@ export async function ensurePosTablesExist() {
 					opened_at TIMESTAMPTZ DEFAULT NOW(),
 					closed_at TIMESTAMPTZ DEFAULT NOW()
 				);
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS total_cash_in NUMERIC NOT NULL DEFAULT 0;
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS total_cash_swap NUMERIC NOT NULL DEFAULT 0;
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS cash_swap_count INT NOT NULL DEFAULT 0;
 			`);
 			posTablesInitialized = true;
 		} finally {
@@ -1312,7 +1324,7 @@ export async function getDbExpenses(): Promise<any[]> {
 		const client = await pool.connect();
 		try {
 			const res = await client.query(`
-				SELECT id, category, amount, notes, cashier, created_at
+				SELECT id, COALESCE(movement_type, 'CASH_OUT') AS movement_type, category, amount, notes, cashier, created_at
 				FROM pos_expenses
 				ORDER BY created_at DESC
 				LIMIT 100
@@ -1320,6 +1332,7 @@ export async function getDbExpenses(): Promise<any[]> {
 			if (res.rows.length > 0) {
 				return res.rows.map(r => ({
 					...r,
+					movement_type: r.movement_type || 'CASH_OUT',
 					amount: Number(r.amount)
 				}));
 			}
@@ -1334,6 +1347,7 @@ export async function getDbExpenses(): Promise<any[]> {
 
 export async function createDbExpense(expense: {
 	id: string;
+	movement_type?: 'CASH_OUT' | 'CASH_IN' | 'CASH_SWAP';
 	category: string;
 	amount: number;
 	notes: string;
@@ -1341,25 +1355,31 @@ export async function createDbExpense(expense: {
 	created_at?: string;
 }): Promise<any> {
 	await ensurePosTablesExist();
-	recordMemoryExpense(expense);
+	const normalized = {
+		...expense,
+		movement_type: expense.movement_type || 'CASH_OUT'
+	};
+	recordMemoryExpense(normalized);
 	try {
 		const client = await pool.connect();
 		try {
 			await client.query(`
-				INSERT INTO pos_expenses (id, category, amount, notes, cashier, created_at)
-				VALUES ($1, $2, $3, $4, $5, $6)
+				INSERT INTO pos_expenses (id, movement_type, category, amount, notes, cashier, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
 				ON CONFLICT (id) DO UPDATE SET
+					movement_type = EXCLUDED.movement_type,
 					category = EXCLUDED.category,
 					amount = EXCLUDED.amount,
 					notes = EXCLUDED.notes,
 					cashier = EXCLUDED.cashier
 			`, [
-				expense.id,
-				expense.category,
-				expense.amount,
-				expense.notes || '',
-				expense.cashier,
-				expense.created_at || new Date().toISOString()
+				normalized.id,
+				normalized.movement_type,
+				normalized.category,
+				normalized.amount,
+				normalized.notes || '',
+				normalized.cashier,
+				normalized.created_at || new Date().toISOString()
 			]);
 		} finally {
 			client.release();
@@ -1367,7 +1387,7 @@ export async function createDbExpense(expense: {
 	} catch (err) {
 		console.warn('[DB Expenses INSERT] Saved in memory only', err);
 	}
-	return expense;
+	return normalized;
 }
 
 export async function deleteDbExpense(expenseId: string): Promise<boolean> {
@@ -1389,31 +1409,54 @@ export async function deleteDbExpense(expenseId: string): Promise<boolean> {
 
 export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 	await ensurePosTablesExist();
+	const record = {
+		id: shiftData.id || `shift-${Date.now()}`,
+		cashier_name: shiftData.cashier_name || 'Kasir',
+		starting_cash: Number(shiftData.starting_cash) || 0,
+		total_cash_in: Number(shiftData.total_cash_in) || 0,
+		total_cash_swap: Number(shiftData.total_cash_swap) || 0,
+		cash_swap_count: Number(shiftData.cash_swap_count) || 0,
+		total_cash_sales: Number(shiftData.total_cash_sales) || 0,
+		total_qris_sales: Number(shiftData.total_qris_sales) || 0,
+		total_transfer_sales: Number(shiftData.total_transfer_sales) || 0,
+		total_expenses: Number(shiftData.total_expenses) || 0,
+		expected_drawer_cash: Number(shiftData.expected_drawer_cash) || 0,
+		actual_physical_cash: shiftData.actual_physical_cash ?? null,
+		cash_difference: shiftData.cash_difference ?? null,
+		status: shiftData.status || 'CLOSED',
+		notes: shiftData.notes || '',
+		opened_at: shiftData.opened_at || new Date(Date.now() - 28800000).toISOString(),
+		closed_at: shiftData.closed_at || new Date().toISOString()
+	};
+	memoryClosedShifts.unshift(record);
 	try {
 		const client = await pool.connect();
 		try {
 			await client.query(`
 				INSERT INTO pos_shifts (
-					id, cashier_name, starting_cash, total_cash_sales,
-					total_qris_sales, total_transfer_sales, total_expenses,
+					id, cashier_name, starting_cash, total_cash_in, total_cash_swap, cash_swap_count,
+					total_cash_sales, total_qris_sales, total_transfer_sales, total_expenses,
 					expected_drawer_cash, actual_physical_cash, cash_difference,
 					status, notes, opened_at, closed_at
-				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 			`, [
-				shiftData.id || `shift-${Date.now()}`,
-				shiftData.cashier_name || 'Kasir',
-				shiftData.starting_cash || 0,
-				shiftData.total_cash_sales || 0,
-				shiftData.total_qris_sales || 0,
-				shiftData.total_transfer_sales || 0,
-				shiftData.total_expenses || 0,
-				shiftData.expected_drawer_cash || 0,
-				shiftData.actual_physical_cash ?? null,
-				shiftData.cash_difference ?? null,
-				shiftData.status || 'CLOSED',
-				shiftData.notes || '',
-				shiftData.opened_at || new Date(Date.now() - 28800000).toISOString(),
-				shiftData.closed_at || new Date().toISOString()
+				record.id,
+				record.cashier_name,
+				record.starting_cash,
+				record.total_cash_in,
+				record.total_cash_swap,
+				record.cash_swap_count,
+				record.total_cash_sales,
+				record.total_qris_sales,
+				record.total_transfer_sales,
+				record.total_expenses,
+				record.expected_drawer_cash,
+				record.actual_physical_cash,
+				record.cash_difference,
+				record.status,
+				record.notes,
+				record.opened_at,
+				record.closed_at
 			]);
 		} finally {
 			client.release();
@@ -1421,7 +1464,7 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 	} catch (err) {
 		console.warn('[DB Shift Closing] Saved locally/fallback', err);
 	}
-	return shiftData;
+	return record;
 }
 
 export async function getDbRecentShifts(): Promise<any[]> {
@@ -1430,7 +1473,12 @@ export async function getDbRecentShifts(): Promise<any[]> {
 		const client = await pool.connect();
 		try {
 			const res = await client.query(`
-				SELECT * FROM pos_shifts
+				SELECT
+					*,
+					COALESCE(total_cash_in, 0) AS total_cash_in,
+					COALESCE(total_cash_swap, 0) AS total_cash_swap,
+					COALESCE(cash_swap_count, 0) AS cash_swap_count
+				FROM pos_shifts
 				ORDER BY closed_at DESC
 				LIMIT 20
 			`);
@@ -1439,7 +1487,7 @@ export async function getDbRecentShifts(): Promise<any[]> {
 			client.release();
 		}
 	} catch {
-		return [];
+		return [...memoryClosedShifts];
 	}
 }
 
