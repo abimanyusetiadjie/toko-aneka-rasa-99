@@ -1,12 +1,22 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { saveDbShiftClosing, getDbRecentShifts } from '$lib/server/db';
+import {
+	DEFAULT_SHIFT_STARTING_CASH,
+	calculateShiftDepositBreakdown,
+	formatShiftLabel,
+	isShiftTodayWib,
+	normalizeShiftCloseType
+} from '$lib/services/drawer-cash';
 
 export const GET: RequestHandler = async () => {
 	const shifts = await getDbRecentShifts();
+	const todayClosedCount = shifts.filter((s: any) => isShiftTodayWib(s?.closed_at)).length;
 	return json({
 		status: 'success',
-		shifts
+		shifts,
+		today_closed_count: todayClosedCount,
+		next_shift_number: todayClosedCount + 1
 	});
 };
 
@@ -19,25 +29,49 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 
 	const cashierName = body.cashier_name || locals.user?.full_name || 'Kasir';
+	const shiftNumber = Math.max(1, Math.round(Number(body.shift_number) || 1));
+	const shiftLabel = (body.shift_label || formatShiftLabel(shiftNumber)).trim();
+	const closeType = normalizeShiftCloseType(body.close_type);
+	const transactionsCount = Math.max(0, Math.round(Number(body.transactions_count) || 0));
+
 	const startingCash = Number(body.starting_cash) || 0;
-	const totalCashIn = Number(body.total_cash_in) || 0;
-	const totalCashSwap = Number(body.total_cash_swap) || 0;
-	const cashSwapCount = Number(body.cash_swap_count) || 0;
 	const totalCashSales = Number(body.total_cash_sales) || 0;
 	const totalQrisSales = Number(body.total_qris_sales) || 0;
 	const totalTransferSales = Number(body.total_transfer_sales) || 0;
 	const totalExpenses = Number(body.total_expenses) || 0;
 	const expectedDrawerCash = Number(body.expected_drawer_cash) || 0;
-	const actualPhysicalCash = body.actual_physical_cash !== null && body.actual_physical_cash !== undefined ? Number(body.actual_physical_cash) : null;
-	const cashDifference = body.cash_difference !== null && body.cash_difference !== undefined ? Number(body.cash_difference) : null;
+	const actualPhysicalCash =
+		body.actual_physical_cash !== null && body.actual_physical_cash !== undefined
+			? Number(body.actual_physical_cash)
+			: null;
+	const cashDifference =
+		body.cash_difference !== null && body.cash_difference !== undefined
+			? Number(body.cash_difference)
+			: null;
+
+	const nextStartingCash =
+		closeType === 'HANDOVER'
+			? Math.max(0, Math.round(Number(body.next_starting_cash ?? DEFAULT_SHIFT_STARTING_CASH)))
+			: 0;
+
+	const depositCalc = calculateShiftDepositBreakdown({
+		countedPhysicalCash: actualPhysicalCash,
+		expectedDrawerCash,
+		closeType,
+		nextStartingCash
+	});
 
 	const shiftRecord = {
 		id: body.id || `shift-${Date.now().toString().slice(-8)}`,
+		shift_number: shiftNumber,
+		shift_label: shiftLabel,
+		close_type: closeType,
+		transactions_count: transactionsCount,
 		cashier_name: cashierName,
 		starting_cash: startingCash,
-		total_cash_in: totalCashIn,
-		total_cash_swap: totalCashSwap,
-		cash_swap_count: cashSwapCount,
+		total_cash_in: Number(body.total_cash_in) || 0,
+		total_cash_swap: Number(body.total_cash_swap) || 0,
+		cash_swap_count: Number(body.cash_swap_count) || 0,
 		total_cash_sales: totalCashSales,
 		total_qris_sales: totalQrisSales,
 		total_transfer_sales: totalTransferSales,
@@ -45,17 +79,28 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		expected_drawer_cash: expectedDrawerCash,
 		actual_physical_cash: actualPhysicalCash,
 		cash_difference: cashDifference,
+		owner_deposit_amount:
+			body.owner_deposit_amount !== undefined && body.owner_deposit_amount !== null
+				? Math.max(0, Math.round(Number(body.owner_deposit_amount)))
+				: depositCalc.ownerDepositAmount,
+		next_starting_cash: nextStartingCash,
 		status: 'CLOSED',
 		notes: (body.notes || '').trim(),
-		opened_at: body.opened_at || new Date(Date.now() - 28800000).toISOString(),
+		opened_at: body.opened_at || new Date(Date.now() - 14400000).toISOString(),
 		closed_at: new Date().toISOString()
 	};
 
 	const saved = await saveDbShiftClosing(shiftRecord);
 
-	return json({
-		status: 'success',
-		message: 'Laporan Tutup Kasir (Z-Report) berhasil diarsipkan ke database',
-		shift: saved
-	}, { status: 201 });
+	return json(
+		{
+			status: 'success',
+			message:
+				closeType === 'HANDOVER'
+					? `${shiftLabel} berhasil diarsipkan. Siap lanjut ke Shift ${shiftNumber + 1} (modal reset Rp ${nextStartingCash.toLocaleString('id-ID')}).`
+					: `${shiftLabel} berhasil ditutup & diarsipkan ke BI Dashboard.`,
+			shift: saved
+		},
+		{ status: 201 }
+	);
 };

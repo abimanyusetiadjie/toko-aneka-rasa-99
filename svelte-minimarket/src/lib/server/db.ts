@@ -1305,6 +1305,12 @@ export async function ensurePosTablesExist() {
 				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS total_cash_in NUMERIC NOT NULL DEFAULT 0;
 				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS total_cash_swap NUMERIC NOT NULL DEFAULT 0;
 				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS cash_swap_count INT NOT NULL DEFAULT 0;
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS shift_number INT NOT NULL DEFAULT 1;
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS shift_label TEXT NOT NULL DEFAULT 'Shift 1';
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS close_type TEXT NOT NULL DEFAULT 'END_OF_DAY';
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS transactions_count INT NOT NULL DEFAULT 0;
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS owner_deposit_amount NUMERIC NOT NULL DEFAULT 0;
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS next_starting_cash NUMERIC NOT NULL DEFAULT 250000;
 			`);
 			posTablesInitialized = true;
 		} finally {
@@ -1409,8 +1415,24 @@ export async function deleteDbExpense(expenseId: string): Promise<boolean> {
 
 export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 	await ensurePosTablesExist();
+	const shiftNumber = Math.max(1, Math.round(Number(shiftData.shift_number) || 1));
+	const closeType = String(shiftData.close_type || '').toUpperCase() === 'HANDOVER' ? 'HANDOVER' : 'END_OF_DAY';
+	const nextStartingCash = closeType === 'HANDOVER' ? Math.max(0, Math.round(Number(shiftData.next_starting_cash ?? 250000))) : 0;
+	const physicalOrExpected =
+		shiftData.actual_physical_cash !== null && shiftData.actual_physical_cash !== undefined
+			? Number(shiftData.actual_physical_cash)
+			: Number(shiftData.expected_drawer_cash) || 0;
+	const defaultDeposit =
+		closeType === 'HANDOVER'
+			? Math.max(0, Math.round(physicalOrExpected - nextStartingCash))
+			: Math.max(0, Math.round(physicalOrExpected));
+
 	const record = {
 		id: shiftData.id || `shift-${Date.now()}`,
+		shift_number: shiftNumber,
+		shift_label: (shiftData.shift_label || `Shift ${shiftNumber}`).trim(),
+		close_type: closeType,
+		transactions_count: Math.max(0, Math.round(Number(shiftData.transactions_count) || 0)),
 		cashier_name: shiftData.cashier_name || 'Kasir',
 		starting_cash: Number(shiftData.starting_cash) || 0,
 		total_cash_in: Number(shiftData.total_cash_in) || 0,
@@ -1423,6 +1445,11 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 		expected_drawer_cash: Number(shiftData.expected_drawer_cash) || 0,
 		actual_physical_cash: shiftData.actual_physical_cash ?? null,
 		cash_difference: shiftData.cash_difference ?? null,
+		owner_deposit_amount:
+			shiftData.owner_deposit_amount !== undefined && shiftData.owner_deposit_amount !== null
+				? Math.max(0, Math.round(Number(shiftData.owner_deposit_amount)))
+				: defaultDeposit,
+		next_starting_cash: nextStartingCash,
 		status: shiftData.status || 'CLOSED',
 		notes: shiftData.notes || '',
 		opened_at: shiftData.opened_at || new Date(Date.now() - 28800000).toISOString(),
@@ -1434,13 +1461,19 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 		try {
 			await client.query(`
 				INSERT INTO pos_shifts (
-					id, cashier_name, starting_cash, total_cash_in, total_cash_swap, cash_swap_count,
+					id, shift_number, shift_label, close_type, transactions_count,
+					cashier_name, starting_cash, total_cash_in, total_cash_swap, cash_swap_count,
 					total_cash_sales, total_qris_sales, total_transfer_sales, total_expenses,
 					expected_drawer_cash, actual_physical_cash, cash_difference,
+					owner_deposit_amount, next_starting_cash,
 					status, notes, opened_at, closed_at
-				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 			`, [
 				record.id,
+				record.shift_number,
+				record.shift_label,
+				record.close_type,
+				record.transactions_count,
 				record.cashier_name,
 				record.starting_cash,
 				record.total_cash_in,
@@ -1453,6 +1486,8 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 				record.expected_drawer_cash,
 				record.actual_physical_cash,
 				record.cash_difference,
+				record.owner_deposit_amount,
+				record.next_starting_cash,
 				record.status,
 				record.notes,
 				record.opened_at,
@@ -1475,12 +1510,18 @@ export async function getDbRecentShifts(): Promise<any[]> {
 			const res = await client.query(`
 				SELECT
 					*,
+					COALESCE(shift_number, 1) AS shift_number,
+					COALESCE(NULLIF(shift_label, ''), 'Shift ' || COALESCE(shift_number, 1)::text) AS shift_label,
+					COALESCE(close_type, 'END_OF_DAY') AS close_type,
+					COALESCE(transactions_count, 0) AS transactions_count,
 					COALESCE(total_cash_in, 0) AS total_cash_in,
 					COALESCE(total_cash_swap, 0) AS total_cash_swap,
-					COALESCE(cash_swap_count, 0) AS cash_swap_count
+					COALESCE(cash_swap_count, 0) AS cash_swap_count,
+					COALESCE(owner_deposit_amount, COALESCE(actual_physical_cash, expected_drawer_cash, 0)) AS owner_deposit_amount,
+					COALESCE(next_starting_cash, 250000) AS next_starting_cash
 				FROM pos_shifts
 				ORDER BY closed_at DESC
-				LIMIT 20
+				LIMIT 50
 			`);
 			return res.rows;
 		} finally {

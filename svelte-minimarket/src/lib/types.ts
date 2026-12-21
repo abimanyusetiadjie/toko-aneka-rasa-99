@@ -104,6 +104,8 @@ export interface ShopeeOrder {
 
 export type DrawerCashMovementType = 'CASH_OUT' | 'CASH_IN' | 'CASH_SWAP';
 
+export type ShiftCloseType = 'HANDOVER' | 'END_OF_DAY';
+
 export interface PettyCashExpense {
 	id: string;
 	movement_type?: DrawerCashMovementType;
@@ -115,6 +117,11 @@ export interface PettyCashExpense {
 }
 
 export interface ShiftClosingSummary {
+	id?: string;
+	shift_number?: number;
+	shift_label?: string;
+	close_type?: ShiftCloseType;
+	opened_at?: string;
 	closed_at: string;
 	cashier_name: string;
 	starting_cash: number;
@@ -129,6 +136,8 @@ export interface ShiftClosingSummary {
 	total_expenses: number;
 	expected_drawer_cash: number;
 	counted_physical_cash: number;
+	owner_deposit_amount?: number;
+	next_starting_cash?: number;
 	difference: number;
 	status: 'BALANCED' | 'SURPLUS' | 'SHORTAGE';
 }

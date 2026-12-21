@@ -8,6 +8,13 @@
 		type TransactionDetailResponse
 	} from '$lib/services/dashboard-bi';
 	import {
+		formatShiftLabel,
+		getShiftRowDepositAmount,
+		isShiftTodayWib,
+		normalizeShiftCloseType,
+		summarizeShiftHistory
+	} from '$lib/services/drawer-cash';
+	import {
 		TrendingUp,
 		ShoppingBag,
 		Layers,
@@ -135,6 +142,46 @@
 	let displayedTransactions = $derived(
 		showAllTransactions ? filteredTransactions : filteredTransactions.slice(0, 10)
 	);
+
+	// Filter & Ringkasan Histori Pergantian Shift (Ganti Shift Reset Rp 250.000 & Tutup Toko)
+	let shiftScope = $state<'ALL' | 'TODAY'>('ALL');
+	let todayShiftsList = $derived(
+		(data.recentShifts || []).filter((s: any) => isShiftTodayWib(s?.closed_at))
+	);
+	let displayedShifts = $derived(
+		shiftScope === 'TODAY' ? todayShiftsList : (data.recentShifts || [])
+	);
+	let displayedShiftTotals = $derived(summarizeShiftHistory(displayedShifts));
+
+	function formatWibClock(iso: string | null | undefined): string {
+		if (!iso) return '--.--';
+		try {
+			return new Date(iso)
+				.toLocaleTimeString('id-ID', {
+					hour: '2-digit',
+					minute: '2-digit',
+					hour12: false,
+					timeZone: 'Asia/Jakarta'
+				})
+				.replace(/:/g, '.');
+		} catch {
+			return '--.--';
+		}
+	}
+
+	function formatWibShortDate(iso: string | null | undefined): string {
+		if (!iso) return '-';
+		try {
+			return new Date(iso).toLocaleDateString('id-ID', {
+				day: '2-digit',
+				month: 'short',
+				year: 'numeric',
+				timeZone: 'Asia/Jakarta'
+			});
+		} catch {
+			return '-';
+		}
+	}
 
 	onDestroy(() => {
 		if (paymentChart) {
@@ -477,6 +524,49 @@
 					</tr>
 				</tbody>
 			</table>
+
+			${(data.recentShifts && data.recentShifts.length > 0) ? `
+			<br>
+			<table>
+				<tr><td colspan="10" style="font-size: 11pt; font-weight: bold; color: #0f172a;">RIWAYAT PERGANTIAN SHIFT & TUTUP KASIR (Z-REPORT)</td></tr>
+			</table>
+			<table class="data-table">
+				<thead>
+					<tr>
+						<th>Shift</th>
+						<th>Jenis</th>
+						<th>Tanggal & Jam Shift</th>
+						<th>Kasir</th>
+						<th class="text-right">Modal Awal</th>
+						<th class="text-right">Tunai Masuk</th>
+						<th class="text-right">Non-Tunai</th>
+						<th class="text-right">Kas Keluar</th>
+						<th class="text-right">Wajib Laci / Fisik</th>
+						<th class="text-right">Setoran ke Owner</th>
+					</tr>
+				</thead>
+				<tbody>
+					${(data.recentShifts || []).map((s: any) => {
+						const cType = normalizeShiftCloseType(s.close_type);
+						const nonCash = (Number(s.total_qris_sales) || 0) + (Number(s.total_transfer_sales) || 0);
+						const deposit = getShiftRowDepositAmount(s);
+						return `
+						<tr>
+							<td><b>${s.shift_label || formatShiftLabel(s.shift_number)}</b></td>
+							<td>${cType === 'HANDOVER' ? 'Ganti Shift (Reset 250rb)' : 'Tutup Toko'}</td>
+							<td>${formatWibShortDate(s.closed_at)} (${formatWibClock(s.opened_at)} - ${formatWibClock(s.closed_at)} WIB)</td>
+							<td>${s.cashier_name}</td>
+							<td class="currency">${Number(s.starting_cash || 0).toLocaleString('id-ID')}</td>
+							<td class="currency">${Number(s.total_cash_sales || 0).toLocaleString('id-ID')}</td>
+							<td class="currency">${nonCash.toLocaleString('id-ID')}</td>
+							<td class="currency">${Number(s.total_expenses || 0).toLocaleString('id-ID')}</td>
+							<td class="currency">${Number(s.expected_drawer_cash || 0).toLocaleString('id-ID')} / ${s.actual_physical_cash !== null ? Number(s.actual_physical_cash).toLocaleString('id-ID') : '-'}</td>
+							<td class="currency" style="color: #059669; font-weight: bold;">${deposit.toLocaleString('id-ID')}</td>
+						</tr>`;
+					}).join('')}
+				</tbody>
+			</table>
+			` : ''}
 
 			<br><br>
 			<table>
@@ -1289,91 +1379,200 @@
 	</section>
 
 
-	<!-- 7. Riwayat Tutup Kasir (Z-Report) -->
+	<!-- 7. Riwayat Pergantian Shift & Tutup Kasir (Z-Report) -->
 	<section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
 		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
 			<div>
 				<h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
 					<Store class="w-4 h-4 text-emerald-600" />
-					Riwayat Tutup Kasir (Z-Report)
+					Riwayat Pergantian Shift & Tutup Kasir (Z-Report)
 				</h3>
-				<p class="text-xs text-slate-500">Rekapitulasi setoran kasir harian, modal awal, dan selisih kas fisik laci.</p>
+				<p class="text-xs text-slate-500">
+					Histori lengkap ganti shift (reset modal laci Rp 250.000) & tutup toko harian beserta setoran ke owner.
+				</p>
+			</div>
+
+			<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold gap-0.5 self-start sm:self-auto">
+				<button
+					type="button"
+					onclick={() => (shiftScope = 'ALL')}
+					class="px-3 py-1 rounded-md transition-all cursor-pointer {shiftScope === 'ALL'
+						? 'bg-white text-slate-900 shadow-xs'
+						: 'text-slate-600 hover:text-slate-900'}"
+				>
+					Semua Riwayat ({(data.recentShifts || []).length})
+				</button>
+				<button
+					type="button"
+					onclick={() => (shiftScope = 'TODAY')}
+					class="px-3 py-1 rounded-md transition-all cursor-pointer {shiftScope === 'TODAY'
+						? 'bg-white text-blue-700 shadow-xs'
+						: 'text-slate-600 hover:text-slate-900'}"
+				>
+					Hari Ini ({todayShiftsList.length})
+				</button>
 			</div>
 		</div>
 
-		{#if data.recentShifts && data.recentShifts.length > 0}
+		{#if displayedShifts.length > 0}
+			<!-- Ringkasan Cepat Pergantian Shift -->
+			<div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+				<div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+					<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Total Shift Tercatat</span>
+					<span class="text-base font-black font-mono text-slate-900 block mt-0.5">{displayedShiftTotals.shiftCount} Shift</span>
+					<span class="text-[10px] text-slate-500">
+						{displayedShiftTotals.handoverCount} Ganti Shift &bull; {displayedShiftTotals.endOfDayCount} Tutup Toko
+					</span>
+				</div>
+				<div class="p-3 rounded-xl bg-blue-50/70 border border-blue-200">
+					<span class="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Total Tunai Masuk</span>
+					<span class="text-base font-black font-mono text-slate-900 block mt-0.5">{formatCurrency(displayedShiftTotals.totalCashSales)}</span>
+					<span class="text-[10px] text-blue-700">Kas Keluar: -{formatCurrency(displayedShiftTotals.totalExpenses)}</span>
+				</div>
+				<div class="p-3 rounded-xl bg-sky-50/70 border border-sky-200">
+					<span class="text-[10px] font-bold uppercase tracking-wider text-sky-700 block">Total Non-Tunai (QRIS/Trf)</span>
+					<span class="text-base font-black font-mono text-slate-900 block mt-0.5">{formatCurrency(displayedShiftTotals.totalNonCashSales)}</span>
+					<span class="text-[10px] text-sky-700">Langsung masuk rekening bank</span>
+				</div>
+				<div class="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200">
+					<span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Total Setoran ke Owner</span>
+					<span class="text-base font-black font-mono text-emerald-800 block mt-0.5">{formatCurrency(displayedShiftTotals.totalOwnerDeposit)}</span>
+					<span class="text-[10px] font-semibold {displayedShiftTotals.totalDifference < 0 ? 'text-rose-600' : displayedShiftTotals.totalDifference > 0 ? 'text-blue-700' : 'text-emerald-700'}">
+						Selisih Gabungan: {displayedShiftTotals.totalDifference === 0 ? 'PAS (Rp 0)' : (displayedShiftTotals.totalDifference > 0 ? '+' : '') + formatCurrency(displayedShiftTotals.totalDifference)}
+					</span>
+				</div>
+			</div>
+
 			<div class="overflow-x-auto rounded-lg border border-slate-200">
 				<table class="w-full text-left text-xs whitespace-nowrap">
 					<thead>
-						<tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-							<th class="py-3 px-4 text-center w-10">No</th>
-							<th class="py-3 px-4">Waktu Tutup</th>
-							<th class="py-3 px-4">Kasir</th>
-							<th class="py-3 px-4 text-right">Modal Awal</th>
-							<th class="py-3 px-4 text-right text-emerald-700">Refill Receh</th>
-							<th class="py-3 px-4 text-right">Tunai Masuk</th>
-							<th class="py-3 px-4 text-right text-red-600">Pengeluaran</th>
-							<th class="py-3 px-4 text-right font-black">Wajib di Laci</th>
-							<th class="py-3 px-4 text-right">Fisik Dihitung</th>
-							<th class="py-3 px-4 text-right">Selisih</th>
+						<tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[11px]">
+							<th class="py-3 px-3">Shift & Jenis</th>
+							<th class="py-3 px-3">Jam Buka → Tutup</th>
+							<th class="py-3 px-3">Kasir</th>
+							<th class="py-3 px-3 text-right">Modal Awal</th>
+							<th class="py-3 px-3 text-right">Tunai Masuk</th>
+							<th class="py-3 px-3 text-right text-sky-700">Non-Tunai</th>
+							<th class="py-3 px-3 text-right text-rose-600">Kas Keluar</th>
+							<th class="py-3 px-3 text-right font-black">Wajib di Laci</th>
+							<th class="py-3 px-3 text-right">Fisik Dihitung</th>
+							<th class="py-3 px-3 text-right">Selisih</th>
+							<th class="py-3 px-3 text-right text-emerald-700">Setoran Owner</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-slate-100">
-						{#each data.recentShifts as shift, idx}
-							<tr class="hover:bg-blue-50/50 transition-colors">
-								<td class="py-3 px-4 text-center text-slate-400 font-mono">{idx + 1}</td>
-								<td class="py-3 px-4 text-slate-700">
-									<span class="font-medium block">{new Date(shift.closed_at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-									<span class="text-[10px] text-slate-500">{new Date(shift.closed_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB</span>
+						{#each displayedShifts as shift (shift.id || shift.closed_at)}
+							{@const closeType = normalizeShiftCloseType(shift.close_type)}
+							{@const nonCash = (Number(shift.total_qris_sales) || 0) + (Number(shift.total_transfer_sales) || 0)}
+							{@const depositAmt = getShiftRowDepositAmount(shift)}
+							{@const isToday = isShiftTodayWib(shift.closed_at)}
+							<tr class="hover:bg-blue-50/40 transition-colors">
+								<td class="py-3 px-3">
+									<div class="flex items-center gap-1.5">
+										<span class="px-2 py-0.5 rounded-md font-black text-[11px] bg-blue-50 text-blue-800 border border-blue-200">
+											{shift.shift_label || formatShiftLabel(shift.shift_number)}
+										</span>
+										{#if isToday}
+											<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800">
+												HARI INI
+											</span>
+										{/if}
+									</div>
+									<span class="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-bold {closeType === 'HANDOVER'
+										? 'bg-sky-50 text-sky-800 border border-sky-200'
+										: 'bg-slate-100 text-slate-700 border border-slate-200'}">
+										{closeType === 'HANDOVER' ? 'Ganti Shift • Reset 250rb' : 'Tutup Toko'}
+									</span>
 								</td>
-								<td class="py-3 px-4 font-bold text-slate-800">
+								<td class="py-3 px-3 text-slate-700">
+									<span class="font-bold block">{formatWibShortDate(shift.closed_at)}</span>
+									<span class="text-[11px] font-mono text-slate-500">
+										{formatWibClock(shift.opened_at)} → {formatWibClock(shift.closed_at)} WIB
+									</span>
+								</td>
+								<td class="py-3 px-3 font-bold text-slate-800">
 									<div class="flex items-center gap-2">
-										<div class="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-[10px] text-slate-600 uppercase">{shift.cashier_name.charAt(0)}</div>
-										{shift.cashier_name.split(' ')[0]}
+										<div class="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-[10px] text-slate-600 uppercase shrink-0">
+											{(shift.cashier_name || 'K').charAt(0)}
+										</div>
+										<span class="truncate max-w-[100px]" title={shift.cashier_name}>
+											{(shift.cashier_name || 'Kasir').split(' ')[0]}
+										</span>
 									</div>
 								</td>
-								<td class="py-3 px-4 text-right font-mono text-slate-600">{Number(shift.starting_cash).toLocaleString('id-ID')}</td>
-								<td class="py-3 px-4 text-right font-mono">
-									{#if Number(shift.total_cash_in || 0) > 0}
-										<span class="text-emerald-700 font-bold">+{Number(shift.total_cash_in).toLocaleString('id-ID')}</span>
-									{:else}
-										<span class="text-slate-400">-</span>
-									{/if}
-									{#if Number(shift.cash_swap_count || 0) > 0}
-										<span class="block text-[10px] text-sky-700 font-sans font-semibold">
-											Tukar {shift.cash_swap_count}× ({Number(shift.total_cash_swap || 0).toLocaleString('id-ID')})
-										</span>
+								<td class="py-3 px-3 text-right font-mono text-slate-600">{Number(shift.starting_cash || 0).toLocaleString('id-ID')}</td>
+								<td class="py-3 px-3 text-right font-mono">
+									<span class="text-blue-700 font-bold block">+{Number(shift.total_cash_sales || 0).toLocaleString('id-ID')}</span>
+									{#if Number(shift.transactions_count || 0) > 0}
+										<span class="text-[10px] text-slate-400 font-sans">{shift.transactions_count} struk</span>
 									{/if}
 								</td>
-								<td class="py-3 px-4 text-right font-mono text-emerald-700 font-semibold">+{Number(shift.total_cash_sales).toLocaleString('id-ID')}</td>
-								<td class="py-3 px-4 text-right font-mono text-red-600">-{Number(shift.total_expenses).toLocaleString('id-ID')}</td>
-								<td class="py-3 px-4 text-right font-mono font-black text-blue-900 bg-blue-50/30">{Number(shift.expected_drawer_cash).toLocaleString('id-ID')}</td>
-								<td class="py-3 px-4 text-right font-mono font-bold text-slate-900">
-									{#if shift.actual_physical_cash !== null}
+								<td class="py-3 px-3 text-right font-mono text-sky-700 font-semibold">
+									{nonCash > 0 ? `+${nonCash.toLocaleString('id-ID')}` : '-'}
+								</td>
+								<td class="py-3 px-3 text-right font-mono text-rose-600">
+									{Number(shift.total_expenses || 0) > 0 ? `-${Number(shift.total_expenses).toLocaleString('id-ID')}` : '0'}
+								</td>
+								<td class="py-3 px-3 text-right font-mono font-black text-slate-900 bg-slate-50/70">
+									{Number(shift.expected_drawer_cash || 0).toLocaleString('id-ID')}
+								</td>
+								<td class="py-3 px-3 text-right font-mono font-bold text-slate-900">
+									{#if shift.actual_physical_cash !== null && shift.actual_physical_cash !== undefined}
 										{Number(shift.actual_physical_cash).toLocaleString('id-ID')}
 									{:else}
 										<span class="text-slate-400 italic font-sans text-[10px] px-2 py-0.5 bg-slate-100 rounded-full">N/A</span>
 									{/if}
 								</td>
-								<td class="py-3 px-4 text-right font-mono font-bold">
-									{#if shift.cash_difference !== null}
-										<span class="px-2 py-1 rounded-md text-[11px] {Number(shift.cash_difference) < 0 ? 'bg-red-100 text-red-700' : (Number(shift.cash_difference) > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600')}">
-											{Number(shift.cash_difference) > 0 ? '+' : ''}{Number(shift.cash_difference).toLocaleString('id-ID')}
+								<td class="py-3 px-3 text-right font-mono font-bold">
+									{#if shift.cash_difference !== null && shift.cash_difference !== undefined}
+										<span class="px-2 py-0.5 rounded-md text-[11px] {Number(shift.cash_difference) < 0 ? 'bg-red-100 text-red-700' : (Number(shift.cash_difference) > 0 ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700')}">
+											{Number(shift.cash_difference) === 0 ? 'PAS' : `${Number(shift.cash_difference) > 0 ? '+' : ''}${Number(shift.cash_difference).toLocaleString('id-ID')}`}
 										</span>
 									{:else}
 										-
 									{/if}
 								</td>
+								<td class="py-3 px-3 text-right font-mono bg-emerald-50/40">
+									<span class="font-black text-emerald-800 block">{depositAmt.toLocaleString('id-ID')}</span>
+									<span class="text-[10px] font-sans text-slate-500">
+										{closeType === 'HANDOVER' ? 'Reset 250rb' : 'Full Laci'}
+									</span>
+								</td>
 							</tr>
 						{/each}
 					</tbody>
+					<tfoot>
+						<tr class="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900 text-xs">
+							<td colspan="4" class="py-2.5 px-3 text-right uppercase tracking-wide text-[11px]">
+								Total ({displayedShiftTotals.shiftCount} Shift):
+							</td>
+							<td class="py-2.5 px-3 text-right font-mono text-blue-800">
+								+{displayedShiftTotals.totalCashSales.toLocaleString('id-ID')}
+							</td>
+							<td class="py-2.5 px-3 text-right font-mono text-sky-800">
+								+{displayedShiftTotals.totalNonCashSales.toLocaleString('id-ID')}
+							</td>
+							<td class="py-2.5 px-3 text-right font-mono text-rose-700">
+								-{displayedShiftTotals.totalExpenses.toLocaleString('id-ID')}
+							</td>
+							<td colspan="2" class="py-2.5 px-3"></td>
+							<td class="py-2.5 px-3 text-right font-mono {displayedShiftTotals.totalDifference < 0 ? 'text-rose-700' : 'text-emerald-700'}">
+								{displayedShiftTotals.totalDifference === 0 ? 'PAS' : `${displayedShiftTotals.totalDifference > 0 ? '+' : ''}${displayedShiftTotals.totalDifference.toLocaleString('id-ID')}`}
+							</td>
+							<td class="py-2.5 px-3 text-right font-mono text-emerald-900 bg-emerald-100/70">
+								{displayedShiftTotals.totalOwnerDeposit.toLocaleString('id-ID')}
+							</td>
+						</tr>
+					</tfoot>
 				</table>
 			</div>
 		{:else}
 			<div class="py-8 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300">
 				<Store class="w-8 h-8 mx-auto text-slate-300 mb-2" />
-				<p class="font-medium">Belum Ada Riwayat Tutup Kasir</p>
-				<p class="text-xs mt-1">Data shift kasir akan muncul di sini setelah kasir melakukan Z-Report.</p>
+				<p class="font-medium">
+					{shiftScope === 'TODAY' ? 'Belum Ada Pergantian Shift Hari Ini' : 'Belum Ada Riwayat Tutup Kasir'}
+				</p>
+				<p class="text-xs mt-1">Setiap kasir klik <strong>Ganti / Tutup Shift</strong> di POS, laporannya otomatis masuk ke sini.</p>
 			</div>
 		{/if}
 	</section>
@@ -1580,61 +1779,85 @@
 					</div>
 				</div>
 
-				<!-- 4. Riwayat Tutup Kasir (Z-Report Shift) -->
+				<!-- 4. Riwayat Pergantian Shift & Tutup Kasir (Z-Report) -->
 				<div class="mt-6 mb-8">
 					<h3 class="text-xs font-black uppercase tracking-wider text-slate-700 mb-2">
-						4. RIWAYAT TUTUP KASIR (Z-REPORT SHIFT)
+						4. RIWAYAT PERGANTIAN SHIFT & TUTUP KASIR (Z-REPORT)
 					</h3>
-					{#if data.recentShifts && data.recentShifts.length > 0}
+					{#if displayedShifts.length > 0}
 						<div class="overflow-x-auto">
-							<table class="w-full border-collapse border border-slate-300 text-[11px]">
+							<table class="w-full border-collapse border border-slate-300 text-[10px]">
 								<thead>
 									<tr class="bg-slate-100 text-slate-700 font-bold border-b border-slate-300">
-										<th class="p-1.5 text-center border-r border-slate-300 w-8">No</th>
-										<th class="p-1.5 text-left border-r border-slate-300">Tutup Shift</th>
+										<th class="p-1.5 text-left border-r border-slate-300">Shift</th>
+										<th class="p-1.5 text-left border-r border-slate-300">Jam Shift</th>
 										<th class="p-1.5 text-left border-r border-slate-300">Kasir</th>
-										<th class="p-1.5 text-right border-r border-slate-300">Refill Receh</th>
-										<th class="p-1.5 text-right border-r border-slate-300">Penjualan Kasir</th>
-										<th class="p-1.5 text-right border-r border-slate-300">Pengeluaran</th>
+										<th class="p-1.5 text-right border-r border-slate-300">Modal</th>
+										<th class="p-1.5 text-right border-r border-slate-300">Tunai</th>
+										<th class="p-1.5 text-right border-r border-slate-300">Non-Tunai</th>
+										<th class="p-1.5 text-right border-r border-slate-300">Kas Keluar</th>
 										<th class="p-1.5 text-right border-r border-slate-300">Wajib Laci</th>
-										<th class="p-1.5 text-right border-r border-slate-300">Fisik Dihitung</th>
-										<th class="p-1.5 text-right">Selisih Kas</th>
+										<th class="p-1.5 text-right border-r border-slate-300">Fisik</th>
+										<th class="p-1.5 text-right border-r border-slate-300">Selisih</th>
+										<th class="p-1.5 text-right">Setoran Owner</th>
 									</tr>
 								</thead>
 								<tbody class="divide-y divide-slate-200 font-mono">
-									{#each data.recentShifts as shift, idx}
+									{#each displayedShifts as shift (shift.id || shift.closed_at)}
+										{@const closeType = normalizeShiftCloseType(shift.close_type)}
+										{@const nonCash = (Number(shift.total_qris_sales) || 0) + (Number(shift.total_transfer_sales) || 0)}
+										{@const depositAmt = getShiftRowDepositAmount(shift)}
 										<tr class="hover:bg-slate-50">
-											<td class="p-1.5 text-center text-slate-500 border-r border-slate-200">{idx + 1}</td>
-											<td class="p-1.5 text-slate-700 font-sans border-r border-slate-200">
-												{new Date(shift.closed_at).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' })} {new Date(shift.closed_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+											<td class="p-1.5 font-sans font-bold text-slate-900 border-r border-slate-200">
+												{shift.shift_label || formatShiftLabel(shift.shift_number)}
+												<span class="block text-[9px] font-normal text-slate-500">
+													{closeType === 'HANDOVER' ? 'Ganti Shift' : 'Tutup Toko'}
+												</span>
 											</td>
-											<td class="p-1.5 text-left font-sans text-slate-600 border-r border-slate-200 truncate max-w-[90px]">{shift.cashier_name.split(' ')[0]}</td>
-											<td class="p-1.5 text-right text-emerald-700 border-r border-slate-200">{Number(shift.total_cash_in || 0) > 0 ? `+${Number(shift.total_cash_in).toLocaleString('id-ID')}` : '-'}</td>
-											<td class="p-1.5 text-right text-slate-900 border-r border-slate-200">{Number(shift.total_cash_sales).toLocaleString('id-ID')}</td>
-											<td class="p-1.5 text-right text-red-700 border-r border-slate-200">{Number(shift.total_expenses).toLocaleString('id-ID')}</td>
-											<td class="p-1.5 text-right text-blue-800 font-bold border-r border-slate-200">{Number(shift.expected_drawer_cash).toLocaleString('id-ID')}</td>
+											<td class="p-1.5 text-slate-700 font-sans border-r border-slate-200">
+												{formatWibShortDate(shift.closed_at)}<br />
+												<span class="font-mono text-[9px] text-slate-500">{formatWibClock(shift.opened_at)}→{formatWibClock(shift.closed_at)}</span>
+											</td>
+											<td class="p-1.5 text-left font-sans text-slate-600 border-r border-slate-200 truncate max-w-[80px]">{(shift.cashier_name || 'Kasir').split(' ')[0]}</td>
+											<td class="p-1.5 text-right text-slate-600 border-r border-slate-200">{Number(shift.starting_cash || 0).toLocaleString('id-ID')}</td>
+											<td class="p-1.5 text-right text-slate-900 border-r border-slate-200">{Number(shift.total_cash_sales || 0).toLocaleString('id-ID')}</td>
+											<td class="p-1.5 text-right text-sky-700 border-r border-slate-200">{nonCash.toLocaleString('id-ID')}</td>
+											<td class="p-1.5 text-right text-red-700 border-r border-slate-200">{Number(shift.total_expenses || 0).toLocaleString('id-ID')}</td>
+											<td class="p-1.5 text-right text-blue-800 font-bold border-r border-slate-200">{Number(shift.expected_drawer_cash || 0).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-slate-900 font-bold border-r border-slate-200">
-												{#if shift.actual_physical_cash !== null}
+												{#if shift.actual_physical_cash !== null && shift.actual_physical_cash !== undefined}
 													{Number(shift.actual_physical_cash).toLocaleString('id-ID')}
 												{:else}
-													<span class="text-slate-400 italic text-[10px]">Belum Dihitung</span>
+													<span class="text-slate-400 italic text-[9px]">N/A</span>
 												{/if}
 											</td>
-											<td class="p-1.5 text-right font-bold {Number(shift.cash_difference) < 0 ? 'text-red-600' : (Number(shift.cash_difference) > 0 ? 'text-emerald-600' : 'text-slate-500')}">
-												{#if shift.cash_difference !== null}
-													{Number(shift.cash_difference) > 0 ? '+' : ''}{Number(shift.cash_difference).toLocaleString('id-ID')}
+											<td class="p-1.5 text-right font-bold border-r border-slate-200 {Number(shift.cash_difference) < 0 ? 'text-red-600' : (Number(shift.cash_difference) > 0 ? 'text-blue-700' : 'text-emerald-700')}">
+												{#if shift.cash_difference !== null && shift.cash_difference !== undefined}
+													{Number(shift.cash_difference) === 0 ? 'PAS' : `${Number(shift.cash_difference) > 0 ? '+' : ''}${Number(shift.cash_difference).toLocaleString('id-ID')}`}
 												{:else}
 													-
 												{/if}
 											</td>
+											<td class="p-1.5 text-right font-black text-emerald-800">{depositAmt.toLocaleString('id-ID')}</td>
 										</tr>
 									{/each}
+									<tr class="bg-slate-100 font-black border-t-2 border-slate-400">
+										<td colspan="4" class="p-1.5 text-right font-sans border-r border-slate-300">TOTAL ({displayedShiftTotals.shiftCount} SHIFT):</td>
+										<td class="p-1.5 text-right text-slate-900 border-r border-slate-300">{displayedShiftTotals.totalCashSales.toLocaleString('id-ID')}</td>
+										<td class="p-1.5 text-right text-sky-800 border-r border-slate-300">{displayedShiftTotals.totalNonCashSales.toLocaleString('id-ID')}</td>
+										<td class="p-1.5 text-right text-red-700 border-r border-slate-300">{displayedShiftTotals.totalExpenses.toLocaleString('id-ID')}</td>
+										<td colspan="2" class="p-1.5 border-r border-slate-300"></td>
+										<td class="p-1.5 text-right border-r border-slate-300 {displayedShiftTotals.totalDifference < 0 ? 'text-red-700' : 'text-emerald-700'}">
+											{displayedShiftTotals.totalDifference === 0 ? 'PAS' : `${displayedShiftTotals.totalDifference > 0 ? '+' : ''}${displayedShiftTotals.totalDifference.toLocaleString('id-ID')}`}
+										</td>
+										<td class="p-1.5 text-right text-emerald-900">{displayedShiftTotals.totalOwnerDeposit.toLocaleString('id-ID')}</td>
+									</tr>
 								</tbody>
 							</table>
 						</div>
 					{:else}
 						<div class="p-4 text-center border border-slate-300 bg-slate-50 rounded-lg text-slate-500 italic text-xs">
-							Belum ada riwayat tutup kasir yang diarsipkan.
+							Belum ada riwayat pergantian shift yang diarsipkan.
 						</div>
 					{/if}
 				</div>

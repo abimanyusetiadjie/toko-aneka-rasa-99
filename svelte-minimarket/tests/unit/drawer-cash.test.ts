@@ -1,100 +1,153 @@
 import { describe, it, expect } from 'vitest';
 import {
-	buildSwapAuditNote,
-	calculateExpectedDrawerCash,
-	normalizeDrawerMovementType,
-	summarizeDrawerMovements
+	DEFAULT_SHIFT_STARTING_CASH,
+	calculateShiftDepositBreakdown,
+	calculateShiftExpectedCash,
+	formatShiftLabel,
+	getShiftRowDepositAmount,
+	getWibDateKey,
+	resolveNextShiftNumber,
+	summarizeShiftExpenses,
+	summarizeShiftHistory
 } from '../../src/lib/services/drawer-cash';
 import type { PettyCashExpense } from '../../src/lib/types';
 
-describe('Unit Tests: Kas Laci (Refill Kembalian, Tukar Pecahan & Kas Keluar)', () => {
-	it('Defaults legacy entries without movement_type to CASH_OUT safely', () => {
-		expect(normalizeDrawerMovementType(undefined)).toBe('CASH_OUT');
-		expect(normalizeDrawerMovementType('')).toBe('CASH_OUT');
-		expect(normalizeDrawerMovementType('cash_in')).toBe('CASH_IN');
-		expect(normalizeDrawerMovementType('CASH_SWAP')).toBe('CASH_SWAP');
-		expect(normalizeDrawerMovementType('UNKNOWN')).toBe('CASH_OUT');
+describe('Unit Tests: Ganti Shift, Reset Modal Rp 250.000 & Histori BI Dashboard', () => {
+	it('Uses Rp 250.000 as default shift opening cash and formats Shift labels cleanly', () => {
+		expect(DEFAULT_SHIFT_STARTING_CASH).toBe(250000);
+		expect(formatShiftLabel(1)).toBe('Shift 1');
+		expect(formatShiftLabel(2)).toBe('Shift 2');
+		expect(formatShiftLabel(0)).toBe('Shift 1');
 	});
 
-	it('Summarizes CASH_IN, CASH_SWAP, and CASH_OUT accurately without double-counting swaps', () => {
-		const entries: PettyCashExpense[] = [
+	it('Calculates simple Wajib di Laci formula: Modal Awal + Tunai Masuk - Kas Keluar', () => {
+		const expenses: PettyCashExpense[] = [
+			{ id: 'e1', category: 'Kantong / Plastik', amount: 25000, notes: 'Kresek', cashier: 'Siti', created_at: '' },
+			{ id: 'e2', movement_type: 'CASH_OUT', category: 'Parkir', amount: 5000, notes: '', cashier: 'Siti', created_at: '' },
+			// Legacy non-cash-out entry should be ignored safely
+			{ id: 'e3', movement_type: 'CASH_SWAP', category: 'Tukar Pecahan', amount: 300000, notes: '', cashier: 'Siti', created_at: '' }
+		];
+
+		const expSummary = summarizeShiftExpenses(expenses);
+		expect(expSummary.entries).toHaveLength(2);
+		expect(expSummary.totalExpenses).toBe(30000);
+
+		const expected = calculateShiftExpectedCash({
+			startingCash: DEFAULT_SHIFT_STARTING_CASH,
+			totalCashSales: 780000,
+			totalExpenses: expSummary.totalExpenses
+		});
+		// 250.000 + 780.000 - 30.000 = 1.000.000
+		expect(expected).toBe(1000000);
+	});
+
+	it('Computes net owner deposit accurately for Ganti Shift (Reset Rp 250.000) vs Tutup Toko', () => {
+		// Ganti Shift Siang: Fisik Rp 1.000.000 -> Reset Rp 250.000 -> Setoran bersih Rp 750.000
+		const handover = calculateShiftDepositBreakdown({
+			countedPhysicalCash: 1000000,
+			expectedDrawerCash: 1000000,
+			closeType: 'HANDOVER',
+			nextStartingCash: 250000
+		});
+		expect(handover.ownerDepositAmount).toBe(750000);
+		expect(handover.ownerTopupNeeded).toBe(0);
+		expect(handover.nextStartingCash).toBe(250000);
+
+		// Ganti Shift saat fisik kurang dari Rp 250.000 (misal baru belanja kas keluar besar)
+		const lowHandover = calculateShiftDepositBreakdown({
+			countedPhysicalCash: 210000,
+			expectedDrawerCash: 210000,
+			closeType: 'HANDOVER',
+			nextStartingCash: 250000
+		});
+		expect(lowHandover.ownerDepositAmount).toBe(0);
+		expect(lowHandover.ownerTopupNeeded).toBe(40000);
+
+		// Tutup Toko Malam: seluruh fisik laci diamankan/disetor ke owner
+		const eod = calculateShiftDepositBreakdown({
+			countedPhysicalCash: 850000,
+			expectedDrawerCash: 850000,
+			closeType: 'END_OF_DAY'
+		});
+		expect(eod.ownerDepositAmount).toBe(850000);
+		expect(eod.nextStartingCash).toBe(0);
+	});
+
+	it('Increments shift numbers within the same WIB day and resets to Shift 1 on a new day', () => {
+		const today = new Date('2026-12-21T06:00:00Z'); // 13:00 WIB on 2026-12-21
+		const todayKey = getWibDateKey(today);
+		expect(todayKey).toBe('2026-12-21');
+
+		// Same day with 1 closed shift -> Shift 2
+		expect(
+			resolveNextShiftNumber({
+				savedDateKey: '2026-12-21',
+				savedShiftNumber: 2,
+				todayClosedShiftCount: 1,
+				now: today
+			})
+		).toBe(2);
+
+		// New WIB day -> resets cleanly to Shift 1
+		expect(
+			resolveNextShiftNumber({
+				savedDateKey: '2026-12-20',
+				savedShiftNumber: 3,
+				todayClosedShiftCount: 0,
+				now: today
+			})
+		).toBe(1);
+	});
+
+	it('Summarizes multi-shift history accurately for BI Dashboard and PDF totals', () => {
+		const shifts = [
 			{
-				id: 'e1',
-				category: 'Kantong / Plastik',
-				amount: 25000,
-				notes: 'Legacy entry tanpa movement_type',
-				cashier: 'Siti',
-				created_at: '2026-12-21T03:00:00Z'
+				id: 's1',
+				shift_number: 1,
+				shift_label: 'Shift 1',
+				close_type: 'HANDOVER',
+				starting_cash: 250000,
+				total_cash_sales: 500000,
+				total_qris_sales: 200000,
+				total_transfer_sales: 50000,
+				total_expenses: 25000,
+				expected_drawer_cash: 725000,
+				actual_physical_cash: 725000,
+				cash_difference: 0,
+				owner_deposit_amount: 475000,
+				next_starting_cash: 250000
 			},
 			{
-				id: 'e2',
-				movement_type: 'CASH_IN',
-				category: 'Refill Kembalian',
-				amount: 200000,
-				notes: 'Amplop receh siang dari brankas',
-				cashier: 'Siti',
-				created_at: '2026-12-21T05:00:00Z'
-			},
-			{
-				id: 'e3',
-				movement_type: 'CASH_SWAP',
-				category: 'Tukar Pecahan',
-				amount: 300000,
-				notes: 'Tukar 3 lbr 100rb -> pecahan 5rb, 2rb',
-				cashier: 'Siti',
-				created_at: '2026-12-21T06:00:00Z'
-			},
-			{
-				id: 'e4',
-				movement_type: 'CASH_OUT',
-				category: 'Ongkir / Ekspedisi',
-				amount: 15000,
-				notes: 'Bensin kurir',
-				cashier: 'Siti',
-				created_at: '2026-12-21T07:00:00Z'
+				id: 's2',
+				shift_number: 2,
+				shift_label: 'Shift 2',
+				close_type: 'END_OF_DAY',
+				starting_cash: 250000,
+				total_cash_sales: 600000,
+				total_qris_sales: 150000,
+				total_transfer_sales: 0,
+				total_expenses: 10000,
+				expected_drawer_cash: 840000,
+				actual_physical_cash: 840000,
+				cash_difference: 0,
+				owner_deposit_amount: 840000,
+				next_starting_cash: 0
 			}
 		];
 
-		const summary = summarizeDrawerMovements(entries);
-		expect(summary.totalCashIn).toBe(200000);
-		expect(summary.totalCashOut).toBe(40000);
-		expect(summary.totalCashSwap).toBe(300000);
-		expect(summary.swapCount).toBe(1);
-		expect(summary.netCashAdjustment).toBe(160000);
-	});
+		expect(getShiftRowDepositAmount(shifts[0])).toBe(475000);
+		expect(getShiftRowDepositAmount(shifts[1])).toBe(840000);
 
-	it('Calculates Wajib di Laci: Modal Awal + Refill Kembalian + Tunai Masuk - Pengeluaran (Tukar Pecahan = Rp 0 impact)', () => {
-		const expectedBeforeSwap = calculateExpectedDrawerCash({
-			startingCash: 400000,
-			totalCashSales: 350000,
-			totalCashIn: 200000,
-			totalCashOut: 40000
-		});
-		// 400.000 + 200.000 + 350.000 - 40.000 = 910.000
-		expect(expectedBeforeSwap).toBe(910000);
-
-		// Even with Rp 300.000 denomination swaps recorded in summary, expected drawer cash remains identical
-		const entries: PettyCashExpense[] = [
-			{ id: '1', movement_type: 'CASH_IN', category: 'Refill Kembalian', amount: 200000, notes: '', cashier: 'Siti', created_at: '' },
-			{ id: '2', movement_type: 'CASH_OUT', category: 'Plastik', amount: 40000, notes: '', cashier: 'Siti', created_at: '' },
-			{ id: '3', movement_type: 'CASH_SWAP', category: 'Tukar Pecahan', amount: 300000, notes: '', cashier: 'Siti', created_at: '' }
-		];
-		const sum = summarizeDrawerMovements(entries);
-		const expectedWithSwap = calculateExpectedDrawerCash({
-			startingCash: 400000,
-			totalCashSales: 350000,
-			totalCashIn: sum.totalCashIn,
-			totalCashOut: sum.totalCashOut
-		});
-		expect(expectedWithSwap).toBe(910000);
-	});
-
-	it('Builds readable denomination swap audit notes', () => {
-		expect(buildSwapAuditNote('3 lbr 100rb', ['10rb', '5rb', '2rb'])).toBe(
-			'Tukar 3 lbr 100rb → pecahan 10rb, 5rb, 2rb'
-		);
-		expect(buildSwapAuditNote('2 lbr 50rb', ['5rb'], 'Tukar ke warung sebelah')).toBe(
-			'Tukar ke warung sebelah'
-		);
+		const totals = summarizeShiftHistory(shifts);
+		expect(totals.shiftCount).toBe(2);
+		expect(totals.handoverCount).toBe(1);
+		expect(totals.endOfDayCount).toBe(1);
+		expect(totals.totalCashSales).toBe(1100000);
+		expect(totals.totalNonCashSales).toBe(400000);
+		expect(totals.totalExpenses).toBe(35000);
+		// Total setoran ke owner = 475.000 + 840.000 = 1.315.000
+		// = Modal Awal Pagi (250.000) + Tunai Seharian (1.100.000) - Kas Keluar (35.000)
+		expect(totals.totalOwnerDeposit).toBe(1315000);
+		expect(totals.totalDifference).toBe(0);
 	});
 });
