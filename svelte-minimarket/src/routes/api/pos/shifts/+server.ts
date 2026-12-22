@@ -28,7 +28,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		throw error(400, 'Format payload JSON tidak valid');
 	}
 
-	const cashierName = body.cashier_name || locals.user?.full_name || 'Kasir';
+	const cashierName = String(body.cashier_name || '').trim() || locals.user?.full_name || 'Kasir';
 	const shiftNumber = Math.max(1, Math.round(Number(body.shift_number) || 1));
 	const shiftLabel = (body.shift_label || formatShiftLabel(shiftNumber)).trim();
 	const closeType = normalizeShiftCloseType(body.close_type);

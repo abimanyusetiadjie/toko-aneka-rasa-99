@@ -252,3 +252,50 @@ export function summarizeShiftHistory(shifts: any[] | null | undefined): ShiftHi
 		totalDifference: Math.round(totalDifference)
 	};
 }
+
+/**
+ * Validasi ringkas sebelum Ganti Shift / Tutup Toko agar petugas tidak lupa mengisi nama atau fisik laci.
+ */
+export function validateShiftCloseInput(params: {
+	countedPhysicalCash: number | null;
+	closingPersonName: string;
+}): {
+	valid: boolean;
+	normalizedName: string;
+	helperText: string;
+} {
+	const normalizedName = String(params.closingPersonName || '').trim();
+	const hasCash =
+		params.countedPhysicalCash !== null &&
+		params.countedPhysicalCash !== undefined &&
+		!isNaN(Number(params.countedPhysicalCash)) &&
+		Number(params.countedPhysicalCash) >= 0;
+	const hasName = normalizedName.length > 0;
+
+	if (!hasCash && !hasName) {
+		return {
+			valid: false,
+			normalizedName,
+			helperText: 'Isi Total Uang Fisik (atau klik Isi Pas) dan Nama Petugas untuk melanjutkan.'
+		};
+	}
+	if (!hasCash) {
+		return {
+			valid: false,
+			normalizedName,
+			helperText: 'Isi Total Uang Fisik di laci (atau klik Isi Pas) untuk melanjutkan.'
+		};
+	}
+	if (!hasName) {
+		return {
+			valid: false,
+			normalizedName,
+			helperText: 'Ketik Nama Petugas yang ganti / tutup shift untuk mengaktifkan tombol.'
+		};
+	}
+	return {
+		valid: true,
+		normalizedName,
+		helperText: ''
+	};
+}

@@ -8,7 +8,8 @@ import {
 	getWibDateKey,
 	resolveNextShiftNumber,
 	summarizeShiftExpenses,
-	summarizeShiftHistory
+	summarizeShiftHistory,
+	validateShiftCloseInput
 } from '../../src/lib/services/drawer-cash';
 import type { PettyCashExpense } from '../../src/lib/types';
 
@@ -149,5 +150,24 @@ describe('Unit Tests: Ganti Shift, Reset Modal Rp 250.000 & Histori BI Dashboard
 		// = Modal Awal Pagi (250.000) + Tunai Seharian (1.100.000) - Kas Keluar (35.000)
 		expect(totals.totalOwnerDeposit).toBe(1315000);
 		expect(totals.totalDifference).toBe(0);
+	});
+
+	it('Requires both physical cash count and officer name (starts blank) before closing shift', () => {
+		const bothMissing = validateShiftCloseInput({ countedPhysicalCash: null, closingPersonName: '' });
+		expect(bothMissing.valid).toBe(false);
+		expect(bothMissing.helperText).toContain('Nama Petugas');
+
+		const nameMissing = validateShiftCloseInput({ countedPhysicalCash: 250000, closingPersonName: '   ' });
+		expect(nameMissing.valid).toBe(false);
+		expect(nameMissing.helperText).toContain('Ketik Nama Petugas');
+
+		const cashMissing = validateShiftCloseInput({ countedPhysicalCash: null, closingPersonName: 'Tetik' });
+		expect(cashMissing.valid).toBe(false);
+		expect(cashMissing.helperText).toContain('Total Uang Fisik');
+
+		const ready = validateShiftCloseInput({ countedPhysicalCash: 250000, closingPersonName: '  Tetik  ' });
+		expect(ready.valid).toBe(true);
+		expect(ready.normalizedName).toBe('Tetik');
+		expect(ready.helperText).toBe('');
 	});
 });

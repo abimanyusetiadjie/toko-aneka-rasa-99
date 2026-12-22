@@ -536,7 +536,7 @@
 						<th>Shift</th>
 						<th>Jenis</th>
 						<th>Tanggal & Jam Shift</th>
-						<th>Kasir</th>
+						<th>Petugas / Kasir</th>
 						<th class="text-right">Modal Awal</th>
 						<th class="text-right">Tunai Masuk</th>
 						<th class="text-right">Non-Tunai</th>
@@ -1449,7 +1449,7 @@
 						<tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[11px]">
 							<th class="py-3 px-3">Shift & Jenis</th>
 							<th class="py-3 px-3">Jam Buka → Tutup</th>
-							<th class="py-3 px-3">Kasir</th>
+							<th class="py-3 px-3">Petugas / Kasir</th>
 							<th class="py-3 px-3 text-right">Modal Awal</th>
 							<th class="py-3 px-3 text-right">Tunai Masuk</th>
 							<th class="py-3 px-3 text-right text-sky-700">Non-Tunai</th>
@@ -1495,8 +1495,8 @@
 										<div class="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-[10px] text-slate-600 uppercase shrink-0">
 											{(shift.cashier_name || 'K').charAt(0)}
 										</div>
-										<span class="truncate max-w-[100px]" title={shift.cashier_name}>
-											{(shift.cashier_name || 'Kasir').split(' ')[0]}
+										<span class="truncate max-w-[140px]" title={shift.cashier_name}>
+											{shift.cashier_name || 'Kasir'}
 										</span>
 									</div>
 								</td>
@@ -1791,7 +1791,7 @@
 									<tr class="bg-slate-100 text-slate-700 font-bold border-b border-slate-300">
 										<th class="p-1.5 text-left border-r border-slate-300">Shift</th>
 										<th class="p-1.5 text-left border-r border-slate-300">Jam Shift</th>
-										<th class="p-1.5 text-left border-r border-slate-300">Kasir</th>
+										<th class="p-1.5 text-left border-r border-slate-300">Petugas</th>
 										<th class="p-1.5 text-right border-r border-slate-300">Modal</th>
 										<th class="p-1.5 text-right border-r border-slate-300">Tunai</th>
 										<th class="p-1.5 text-right border-r border-slate-300">Non-Tunai</th>
@@ -1818,7 +1818,7 @@
 												{formatWibShortDate(shift.closed_at)}<br />
 												<span class="font-mono text-[9px] text-slate-500">{formatWibClock(shift.opened_at)}→{formatWibClock(shift.closed_at)}</span>
 											</td>
-											<td class="p-1.5 text-left font-sans text-slate-600 border-r border-slate-200 truncate max-w-[80px]">{(shift.cashier_name || 'Kasir').split(' ')[0]}</td>
+											<td class="p-1.5 text-left font-sans text-slate-700 font-semibold border-r border-slate-200 truncate max-w-[110px]">{shift.cashier_name || 'Kasir'}</td>
 											<td class="p-1.5 text-right text-slate-600 border-r border-slate-200">{Number(shift.starting_cash || 0).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-slate-900 border-r border-slate-200">{Number(shift.total_cash_sales || 0).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-sky-700 border-r border-slate-200">{nonCash.toLocaleString('id-ID')}</td>

@@ -18,7 +18,8 @@
 		formatShiftLabel,
 		getWibDateKey,
 		resolveNextShiftNumber,
-		summarizeShiftExpenses
+		summarizeShiftExpenses,
+		validateShiftCloseInput
 	} from '$lib/services/drawer-cash';
 	import {
 		cart,
@@ -237,7 +238,16 @@
 	let isPrintingClosing = $state(false);
 	let isClosingShift = $state(false);
 	let closingActionMode = $state<ShiftCloseType>('HANDOVER');
+	let closingPersonName = $state(''); // Selalu mulai kosong setiap ganti/tutup shift
 	let shiftNotes = $state('');
+
+	let shiftCloseValidation = $derived(
+		validateShiftCloseInput({
+			countedPhysicalCash,
+			closingPersonName
+		})
+	);
+	let trimmedClosingPersonName = $derived(shiftCloseValidation.normalizedName);
 
 	function formatWibClock(iso: string): string {
 		try {
@@ -476,7 +486,7 @@
 `*LAPORAN ${activeShiftLabel.toUpperCase()} — TUTUP KASIR (Z-REPORT)*
 🏪 *${storeName.toUpperCase()}*
 📅 ${dateStr} • ${formatWibClock(shiftOpenedAt)} → ${timeStr} WIB
-👤 Kasir: *${cashierName}*
+👤 Petugas Shift: *${trimmedClosingPersonName || '....................'}*
 ----------------------------------------
 *1. RINGKASAN OMZET ${activeShiftLabel.toUpperCase()}:*
 • Total Omzet Shift: *${formatCurrency(totalGrossSales)}* (${todayTransactions.length} Struk)
@@ -506,15 +516,16 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	}
 
 	async function handleCloseShift(closeType: ShiftCloseType) {
-		if (countedPhysicalCash === null) return;
+		if (!shiftCloseValidation.valid || countedPhysicalCash === null) return;
 
+		const officerName = shiftCloseValidation.normalizedName;
 		const isHandover = closeType === 'HANDOVER';
 		const nextShiftNum = activeShiftNumber + 1;
 		const deposit = isHandover ? handoverDeposit : endOfDayDeposit;
 
 		const confirmMsg = isHandover
-			? `GANTI SHIFT (${activeShiftLabel} → Shift ${nextShiftNum})?\n\n• Laporan ${activeShiftLabel} akan disimpan ke BI Dashboard.\n• Setoran bersih ke Owner: ${formatCurrency(deposit.ownerDepositAmount)} (atau serahkan fisik ${formatCurrency(deposit.fullDrawerCash)} lalu terima receh baru Rp 250.000).\n• Laci otomatis di-reset ke Rp 250.000 dan langsung masuk Shift ${nextShiftNum}.`
-			: `TUTUP TOKO & SELESAIKAN ${activeShiftLabel.toUpperCase()}?\n\n• Laporan ${activeShiftLabel} akan disimpan permanen ke BI Dashboard.\n• Total uang fisik laci diamankan: ${formatCurrency(deposit.fullDrawerCash)}.\n• Layar kasir ditutup sampai toko dibuka kembali.`;
+			? `GANTI SHIFT (${activeShiftLabel} → Shift ${nextShiftNum})?\n\n• Petugas: ${officerName}\n• Laporan ${activeShiftLabel} akan disimpan ke BI Dashboard.\n• Setoran bersih ke Owner: ${formatCurrency(deposit.ownerDepositAmount)} (atau serahkan fisik ${formatCurrency(deposit.fullDrawerCash)} lalu terima receh baru Rp 250.000).\n• Laci otomatis di-reset ke Rp 250.000 dan langsung masuk Shift ${nextShiftNum}.`
+			: `TUTUP TOKO & SELESAIKAN ${activeShiftLabel.toUpperCase()}?\n\n• Petugas: ${officerName}\n• Laporan ${activeShiftLabel} akan disimpan permanen ke BI Dashboard.\n• Total uang fisik laci diamankan: ${formatCurrency(deposit.fullDrawerCash)}.\n• Layar kasir ditutup sampai toko dibuka kembali.`;
 
 		if (!confirm(confirmMsg)) {
 			return;
@@ -532,7 +543,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				close_type: closeType,
 				transactions_count: todayTransactions.length,
 				opened_at: shiftOpenedAt,
-				cashier_name: cashierName,
+				cashier_name: officerName,
 				starting_cash: startingCash,
 				total_cash_sales: totalCashSales,
 				total_qris_sales: totalQrisSales,
@@ -557,10 +568,11 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				throw new Error(errBody?.message || 'Gagal mengarsipkan laporan shift ke server.');
 			}
 
-			// Reset seluruh hitungan transaksi & kas keluar shift sebelumnya
+			// Reset seluruh hitungan transaksi, kas keluar, & nama petugas untuk shift berikutnya
 			dailyExpenses = [];
 			todayTransactions = [];
 			countedPhysicalCash = null;
+			closingPersonName = '';
 			shiftNotes = '';
 			resetDenomCalc();
 			if (typeof window !== 'undefined') {
@@ -2928,7 +2940,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 							</span>
 						</h3>
 						<p class="text-[11px] text-slate-500 font-mono mt-0.5">
-							Kasir: <strong class="text-slate-800">{cashierName}</strong> &bull; Dibuka {formatWibClock(shiftOpenedAt)} WIB &bull; {new Date().toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+							Akun Login: <strong class="text-slate-700">{cashierName}</strong> &bull; Dibuka {formatWibClock(shiftOpenedAt)} WIB &bull; {new Date().toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
 						</p>
 					</div>
 				</div>
@@ -3098,6 +3110,33 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				</div>
 			</div>
 
+			<!-- Input Ringkas: Nama Petugas (Selalu mulai kosong setiap ganti/tutup shift) -->
+			<div class="p-4 rounded-xl bg-white border-2 transition-colors shadow-2xs space-y-2 {trimmedClosingPersonName ? 'border-emerald-300' : 'border-amber-300'}">
+				<div class="flex items-center justify-between gap-2">
+					<label for="pos-closing-person-name" class="text-[11px] font-black tracking-wider text-slate-800 flex items-center gap-1.5 uppercase">
+						<User class="w-4 h-4 text-blue-600 shrink-0" />
+						<span>Nama Petugas (Ganti / Tutup Shift)</span>
+					</label>
+					{#if trimmedClosingPersonName}
+						<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+							✓ Siap
+						</span>
+					{:else}
+						<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+							Wajib Diisi
+						</span>
+					{/if}
+				</div>
+				<input
+					id="pos-closing-person-name"
+					type="text"
+					bind:value={closingPersonName}
+					autocomplete="off"
+					placeholder="Ketik nama petugas (mis. Tetik, Nur, Revaldo)..."
+					class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 rounded-xl outline-none text-slate-900 font-bold text-sm transition-all placeholder:font-normal placeholder:text-slate-400"
+				/>
+			</div>
+
 			<!-- Rincian Penjualan Shift Ini (Accordion) -->
 			<details class="border border-slate-200 rounded-xl bg-slate-50 group shadow-2xs">
 				<summary class="p-3.5 text-xs font-bold text-slate-700 cursor-pointer flex items-center justify-between outline-none hover:bg-slate-100 transition-colors rounded-xl">
@@ -3147,11 +3186,19 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				</button>
 			</div>
 
+			<!-- Petunjuk Ringkas Jika Nama Petugas atau Fisik Laci Belum Diisi -->
+			{#if !shiftCloseValidation.valid}
+				<div class="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+					<AlertCircle class="w-4 h-4 text-amber-600 shrink-0" />
+					<span>{shiftCloseValidation.helperText}</span>
+				</div>
+			{/if}
+
 			<!-- 2 Pilihan Aksi Utama yang Jelas: Ganti Shift (Reset Rp 250.000) vs Tutup Toko -->
 			<div class="pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
 				<button
 					type="button"
-					disabled={isClosingShift || countedPhysicalCash === null}
+					disabled={isClosingShift || !shiftCloseValidation.valid}
 					onclick={() => handleCloseShift('HANDOVER')}
 					class="py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-black text-xs sm:text-sm flex flex-col items-center justify-center gap-0.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer"
 				>
@@ -3167,7 +3214,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 				<button
 					type="button"
-					disabled={isClosingShift || countedPhysicalCash === null}
+					disabled={isClosingShift || !shiftCloseValidation.valid}
 					onclick={() => handleCloseShift('END_OF_DAY')}
 					class="py-3.5 px-4 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-black text-xs sm:text-sm flex flex-col items-center justify-center gap-0.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer"
 				>
@@ -3197,7 +3244,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			=== REKAP {activeShiftLabel.toUpperCase()} (Z-REPORT) ===<br />
 			Jam Shift: {formatWibClock(shiftOpenedAt)} → {formatWibClock(new Date().toISOString())} WIB<br />
 			Tanggal: {new Date().toLocaleDateString('id-ID')}<br />
-			Kasir: {cashierName}
+			Petugas: {trimmedClosingPersonName || '....................'}
 		</div>
 	</div>
 
@@ -3269,9 +3316,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	<div class="text-center mt-3 text-[9px] space-y-6">
 		<div class="flex justify-between text-[9px] pt-2">
 			<div>
-				<p>Kasir,</p>
+				<p>Petugas Shift,</p>
 				<div class="h-8"></div>
-				<p>({cashierName})</p>
+				<p>({trimmedClosingPersonName || '....................'})</p>
 			</div>
 			<div>
 				<p>Owner / Supervisor,</p>
