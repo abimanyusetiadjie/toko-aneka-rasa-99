@@ -59,7 +59,7 @@
 							required
 							value={form?.username ?? ''}
 							class="focus:ring-blue-500 focus:border-blue-500 block w-full pl-10 sm:text-sm border-slate-300 rounded-md py-2 border"
-							placeholder="kasir_siti"
+							placeholder="Masukkan username (mis. tetik / nur)"
 						/>
 					</div>
 				</div>

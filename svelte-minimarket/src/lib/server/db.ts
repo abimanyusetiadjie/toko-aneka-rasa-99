@@ -34,6 +34,12 @@ import {
 
 let dbInitPromise: Promise<void> | null = null;
 
+// Bcrypt hash resmi untuk akun bawaan
+const OWNER_PASSWORD_HASH = '$2b$10$h84T5kvlFfE12VjokpzEP.tvSw6WLxMMYTVHq.OeE75A4PAq0Ka4K'; // hash valid 12345678
+const KASIR_PASSWORD_HASH = '$2b$10$iS7SfEKSMAuTiSdZDsrYq.go2JWGQs.pXZaKTaPQ70I58ubPmdZCm'; // hash valid minimarket123*
+export const TETIK_PASSWORD_HASH = '$2b$10$uqPoOitGwKv2Si5JS8KxneP2IIEeEcuyGPNfO7kb5ILTrD/IV.E1K'; // hash valid 2002
+export const NUR_PASSWORD_HASH = '$2b$10$zHozvE8qm7FlbLDR6sd0BuKmA2OdGKwMnrwFGgKTwL94pSdGRCU1S'; // hash valid 2001
+
 /**
  * Otomatisasi Sinkronisasi Database PostgreSQL Lokal VPS:
  * Memastikan tabel, kolom (barcode, base_hpp), seluruh 252 produk, dan product_units
@@ -192,6 +198,33 @@ export async function ensureDatabaseSynced(): Promise<void> {
 					('33333333-4444-5555-6666-777777777777', '11111111-1111-1111-1111-111111111111', 2, 'kasir', '$2b$10$iS7SfEKSMAuTiSdZDsrYq.go2JWGQs.pXZaKTaPQ70I58ubPmdZCm', 'Kasir Toko', true)
 					ON CONFLICT (id) DO NOTHING;
 				`).catch((err: any) => console.warn('[DB User/Store Sync Warning]', err.message));
+
+				// 8.1 Pastikan akun kasir resmi toko (tetik & nur) selalu tersedia di PostgreSQL VPS
+				const storeCashiers = [
+					{
+						id: '55555555-2002-4000-8000-000000000001',
+						username: 'tetik',
+						password_hash: TETIK_PASSWORD_HASH,
+						full_name: 'Tetik (Kasir)'
+					},
+					{
+						id: '55555555-2001-4000-8000-000000000002',
+						username: 'nur',
+						password_hash: NUR_PASSWORD_HASH,
+						full_name: 'Nur (Kasir)'
+					}
+				];
+				for (const cashier of storeCashiers) {
+					await client.query(
+						`INSERT INTO users (id, store_id, role_id, username, password_hash, full_name, is_active)
+						 SELECT $1, '11111111-1111-1111-1111-111111111111', 2, $2, $3, $4, true
+						 WHERE NOT EXISTS (
+							SELECT 1 FROM users WHERE LOWER(username) = LOWER($2)
+						 )
+						 ON CONFLICT (id) DO NOTHING`,
+						[cashier.id, cashier.username, cashier.password_hash, cashier.full_name]
+					).catch((err: any) => console.warn(`[DB Cashier Sync Warning: ${cashier.username}]`, err.message));
+				}
 
 				// 8.5 Pastikan tabel members, cashier_shifts, transactions, transaction_details, transaction_payments terpasang
 				await client.query(`
@@ -465,13 +498,11 @@ export let memoryStockMovements = [
 	{ id: 'sm-004', product_id: 'prod-070', product_name: 'Terasi AB No. 1 Pulau Bangka 500g', sku: 'BMB-TRSI-AB-500G', reference_type: 'ADJUSTMENT', qty_base_change: -1, balance_after: 49, unit_cost_snapshot: 48750, notes: 'Stock Opname: Kemasan Rusak', created_at: new Date(Date.now() - 3600000).toISOString() }
 ];
 
-// Bcrypt hash resmi untuk akun bawaan
-const OWNER_PASSWORD_HASH = '$2b$10$h84T5kvlFfE12VjokpzEP.tvSw6WLxMMYTVHq.OeE75A4PAq0Ka4K'; // hash valid 12345678
-const KASIR_PASSWORD_HASH = '$2b$10$iS7SfEKSMAuTiSdZDsrYq.go2JWGQs.pXZaKTaPQ70I58ubPmdZCm'; // hash valid minimarket123*
-
 let memoryUsers = [
 	{ id: '46030803-a7e6-4827-b93e-0cafcf148ac7', store_id: '11111111-1111-1111-1111-111111111111', username: 'owner_revaldo', full_name: 'Revaldo Julian (Owner)', role_id: 1, role_name: 'Owner', is_active: true, password_hash: OWNER_PASSWORD_HASH, created_at: new Date().toISOString() },
 	{ id: '11111111-2222-3333-4444-555555555555', store_id: '11111111-1111-1111-1111-111111111111', username: 'owner', full_name: 'Owner Toko', role_id: 1, role_name: 'Owner', is_active: true, password_hash: OWNER_PASSWORD_HASH, created_at: new Date().toISOString() },
+	{ id: '55555555-2002-4000-8000-000000000001', store_id: '11111111-1111-1111-1111-111111111111', username: 'tetik', full_name: 'Tetik (Kasir)', role_id: 2, role_name: 'Kasir', is_active: true, password_hash: TETIK_PASSWORD_HASH, created_at: new Date().toISOString() },
+	{ id: '55555555-2001-4000-8000-000000000002', store_id: '11111111-1111-1111-1111-111111111111', username: 'nur', full_name: 'Nur (Kasir)', role_id: 2, role_name: 'Kasir', is_active: true, password_hash: NUR_PASSWORD_HASH, created_at: new Date().toISOString() },
 	{ id: '932ba9fe-2627-463b-898a-62a4c2b5ae41', store_id: '11111111-1111-1111-1111-111111111111', username: 'kasir_siti', full_name: 'Siti Aminah (Kasir)', role_id: 2, role_name: 'Kasir', is_active: true, password_hash: KASIR_PASSWORD_HASH, created_at: new Date().toISOString() },
 	{ id: '33333333-4444-5555-6666-777777777777', store_id: '11111111-1111-1111-1111-111111111111', username: 'kasir', full_name: 'Kasir Toko', role_id: 2, role_name: 'Kasir', is_active: true, password_hash: KASIR_PASSWORD_HASH, created_at: new Date().toISOString() }
 ];
@@ -691,9 +722,18 @@ function executeInMemoryFallback<T>(text: string, params: any[] = []): T[] {
 
 	// 4. SELECT users
 	if (sql.includes('FROM users')) {
-		if (sql.includes('username = $1')) {
+		if (sql.includes('LOWER(username) = LOWER($1)') || sql.includes('username = $1')) {
 			const target = params[0]?.toString().trim().toLowerCase();
+			if (sql.includes('id != $2')) {
+				const excludedId = params[1];
+				const found = memoryUsers.find(u => u.username.toLowerCase() === target && u.id !== excludedId);
+				return found ? ([found] as any) : [];
+			}
 			const found = memoryUsers.find(u => u.username.toLowerCase() === target);
+			return found ? ([found] as any) : [];
+		}
+		if (sql.includes('WHERE id = $1')) {
+			const found = memoryUsers.find(u => u.id === params[0]);
 			return found ? ([found] as any) : [];
 		}
 		if (sql.includes('username = \'kasir_siti\'')) {

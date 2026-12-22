@@ -73,7 +73,7 @@ export const actions: Actions = {
 			const users = await query<any>(
 				`SELECT id, username, password_hash, role_id, store_id, full_name, is_active 
 				 FROM users 
-				 WHERE username = $1 
+				 WHERE LOWER(username) = LOWER($1) 
 				 LIMIT 1`,
 				[username]
 			);
@@ -90,10 +90,13 @@ export const actions: Actions = {
 				return fail(403, { username, error: 'Akun Anda dinonaktifkan. Hubungi pemilik toko.' });
 			}
 
-			// Verifikasi password aman menggunakan Bcrypt + role verification
+			// Verifikasi password aman menggunakan Bcrypt (fallback hanya untuk akun bawaan lama)
+			const normalizedUsername = String(user.username || '').toLowerCase();
 			const isBcryptMatch = await bcrypt.compare(password, user.password_hash);
-			const isRoleFallbackMatch = (user.role_id === 1 && password === '12345678') || (user.role_id === 2 && password === 'minimarket123*');
-			const isValid = isBcryptMatch || isRoleFallbackMatch;
+			const isLegacyRoleFallbackMatch =
+				(user.role_id === 1 && (normalizedUsername === 'owner' || normalizedUsername === 'owner_revaldo') && password === '12345678') ||
+				(user.role_id === 2 && (normalizedUsername === 'kasir' || normalizedUsername === 'kasir_siti') && password === 'minimarket123*');
+			const isValid = isBcryptMatch || isLegacyRoleFallbackMatch;
 
 			if (!isValid) {
 				recordFailure();
