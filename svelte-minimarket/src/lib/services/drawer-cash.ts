@@ -36,6 +36,8 @@ export interface ShiftHistoryTotals {
 	handoverCount: number;
 	endOfDayCount: number;
 	totalCashSales: number;
+	totalQrisSales: number;
+	totalDebitSales: number;
 	totalNonCashSales: number;
 	totalExpenses: number;
 	totalOwnerDeposit: number;
@@ -222,6 +224,8 @@ export function summarizeShiftHistory(shifts: any[] | null | undefined): ShiftHi
 	let handoverCount = 0;
 	let endOfDayCount = 0;
 	let totalCashSales = 0;
+	let totalQrisSales = 0;
+	let totalDebitSales = 0;
 	let totalNonCashSales = 0;
 	let totalExpenses = 0;
 	let totalOwnerDeposit = 0;
@@ -232,8 +236,12 @@ export function summarizeShiftHistory(shifts: any[] | null | undefined): ShiftHi
 		if (closeType === 'HANDOVER') handoverCount += 1;
 		else endOfDayCount += 1;
 
+		const qris = Number(s?.total_qris_sales) || 0;
+		const debitTransfer = Number(s?.total_transfer_sales) || 0;
 		totalCashSales += Number(s?.total_cash_sales) || 0;
-		totalNonCashSales += (Number(s?.total_qris_sales) || 0) + (Number(s?.total_transfer_sales) || 0);
+		totalQrisSales += qris;
+		totalDebitSales += debitTransfer;
+		totalNonCashSales += qris + debitTransfer;
 		totalExpenses += Number(s?.total_expenses) || 0;
 		totalOwnerDeposit += getShiftRowDepositAmount(s);
 		if (s?.cash_difference !== null && s?.cash_difference !== undefined) {
@@ -246,6 +254,8 @@ export function summarizeShiftHistory(shifts: any[] | null | undefined): ShiftHi
 		handoverCount,
 		endOfDayCount,
 		totalCashSales: Math.round(totalCashSales),
+		totalQrisSales: Math.round(totalQrisSales),
+		totalDebitSales: Math.round(totalDebitSales),
 		totalNonCashSales: Math.round(totalNonCashSales),
 		totalExpenses: Math.round(totalExpenses),
 		totalOwnerDeposit: Math.round(totalOwnerDeposit),

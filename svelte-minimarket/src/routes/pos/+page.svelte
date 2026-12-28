@@ -126,6 +126,7 @@
 	let { data } = $props();
 
 	let barcodeInput: HTMLInputElement;
+	let debitRefInput = $state<HTMLInputElement | null>(null);
 	let barcode = $state('');
 	let cashierName = $derived(
 		data?.user?.full_name || data?.user?.username || 'Kasir Toko'
@@ -1396,12 +1397,11 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 	// 4. Generate QRIS Dinamis
 	async function openQRIS() {
+		$paymentMethod = 'QRIS';
 		if ($cart.length === 0 || finalPayTotal <= 0) {
-			displayActionableError('Keranjang Masih Kosong', 'Pilih atau scan produk terlebih dahulu sebelum membuka pembayaran QRIS.');
 			return;
 		}
 
-		$paymentMethod = 'QRIS';
 		showQRISModal = true;
 		isQrisSettled = false;
 
@@ -1535,6 +1535,18 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		const txTotalDiscount = pointDiscountAmount + $discount + manualDiscountAmount;
 		const txPaidTotal = paymentsList.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
 		const txChangeTotal = paymentsList.reduce((sum: number, p: any) => sum + Number(p.change_given || 0), 0);
+		const recordedCashAmount = paymentsList
+			.filter((p: any) => String(p.payment_method || '').toUpperCase() === 'CASH')
+			.reduce((sum: number, p: any) => sum + Math.max(0, Number(p.amount || 0) - Number(p.change_given || 0)), 0);
+		const recordedQrisAmount = paymentsList
+			.filter((p: any) => String(p.payment_method || '').toUpperCase() === 'QRIS')
+			.reduce((sum: number, p: any) => sum + Math.max(0, Number(p.amount || 0)), 0);
+		const recordedDebitAmount = paymentsList
+			.filter((p: any) => {
+				const m = String(p.payment_method || '').toUpperCase();
+				return m === 'DEBIT' || m === 'TRANSFER';
+			})
+			.reduce((sum: number, p: any) => sum + Math.max(0, Number(p.amount || 0)), 0);
 		const txMethodLabel = paymentsList.length > 1 ? 'SPLIT' : String(paymentsList[0]?.payment_method || $paymentMethod || 'CASH').toUpperCase();
 		const txRefSummary = paymentsList
 			.map((p: any) => String(p.payment_reference || '').trim())
@@ -1604,9 +1616,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 					receiptNumber: offlineReceipt,
 					total: finalPayTotal,
 					paymentMethod: txMethodLabel,
-					cashAmount: $paymentMethod === 'CASH' ? finalPayTotal : (showSplitModal ? splitCashAmount : 0),
-					qrisAmount: $paymentMethod === 'QRIS' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'QRIS' ? splitNonCashAmount : 0),
-					transferAmount: $paymentMethod === 'DEBIT' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'DEBIT' ? splitNonCashAmount : 0),
+					cashAmount: recordedCashAmount,
+					qrisAmount: recordedQrisAmount,
+					transferAmount: recordedDebitAmount,
 					itemsCount: $cart.reduce((sum, item) => sum + item.qty, 0)
 				});
 				addAppNotification({
@@ -1669,9 +1681,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				receiptNumber: data.receipt_number,
 				total: finalPayTotal,
 				paymentMethod: txMethodLabel,
-				cashAmount: $paymentMethod === 'CASH' ? finalPayTotal : (showSplitModal ? splitCashAmount : 0),
-				qrisAmount: $paymentMethod === 'QRIS' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'QRIS' ? splitNonCashAmount : 0),
-				transferAmount: $paymentMethod === 'DEBIT' ? finalPayTotal : (showSplitModal && splitNonCashMethod === 'DEBIT' ? splitNonCashAmount : 0),
+				cashAmount: recordedCashAmount,
+				qrisAmount: recordedQrisAmount,
+				transferAmount: recordedDebitAmount,
 				itemsCount: $cart.reduce((sum, item) => sum + item.qty, 0)
 			});
 			addAppNotification({
@@ -1754,11 +1766,17 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			showSplitModal = true;
 			splitCashAmount = Math.round(finalPayTotal / 2);
 			splitNonCashAmount = finalPayTotal - splitCashAmount;
+		} else if (e.key === 'F6') {
+			e.preventDefault();
+			if ($paymentRef.startsWith('QRIS-')) $paymentRef = '';
+			$paymentMethod = 'DEBIT';
+			setTimeout(() => debitRefInput?.focus(), 50);
 		} else if (e.key === 'F7') {
 			e.preventDefault();
 			openCatalog();
 		} else if (e.key === 'F8') {
 			e.preventDefault();
+			if ($paymentRef.startsWith('QRIS-')) $paymentRef = '';
 			$paymentMethod = 'CASH';
 			setTimeout(() => cashInputElement?.focus(), 50);
 		} else if (e.key === 'F9') {
@@ -2418,15 +2436,17 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 						</button>
 					</div>
 
-					<div class="grid grid-cols-2 gap-2">
+					<div class="grid grid-cols-3 gap-2">
 						<button
+							type="button"
 							onclick={() => {
+								if ($paymentRef.startsWith('QRIS-')) $paymentRef = '';
 								$paymentMethod = 'CASH';
 								setTimeout(() => cashInputElement?.focus(), 50);
 							}}
-							class="border rounded-lg py-2.5 flex flex-col items-center gap-1 transition-all cursor-pointer {$paymentMethod === 'CASH'
+							class="border rounded-lg py-2.5 px-1.5 flex flex-col items-center gap-1 transition-all cursor-pointer {$paymentMethod === 'CASH'
 								? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-								: 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'}"
+								: 'bg-emerald-50/50 border-emerald-200 text-emerald-800 hover:bg-emerald-100/70'}"
 						>
 							<Banknote class="w-5 h-5" />
 							<span class="text-xs font-bold">TUNAI</span>
@@ -2434,10 +2454,27 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 						</button>
 
 						<button
+							type="button"
+							onclick={() => {
+								if ($paymentRef.startsWith('QRIS-')) $paymentRef = '';
+								$paymentMethod = 'DEBIT';
+								setTimeout(() => debitRefInput?.focus(), 50);
+							}}
+							class="border rounded-lg py-2.5 px-1.5 flex flex-col items-center gap-1 transition-all cursor-pointer {$paymentMethod === 'DEBIT'
+								? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+								: 'bg-blue-50/60 border-blue-200 text-blue-800 hover:bg-blue-100/70'}"
+						>
+							<CreditCard class="w-5 h-5" />
+							<span class="text-xs font-bold">DEBIT</span>
+							<span class="kbd-badge">F6</span>
+						</button>
+
+						<button
+							type="button"
 							onclick={openQRIS}
-							class="border rounded-lg py-2.5 flex flex-col items-center gap-1 transition-all cursor-pointer {$paymentMethod === 'QRIS'
-								? 'bg-purple-600 text-white border-purple-600 shadow-sm'
-								: 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'}"
+							class="border rounded-lg py-2.5 px-1.5 flex flex-col items-center gap-1 transition-all cursor-pointer {$paymentMethod === 'QRIS'
+								? 'bg-orange-500 text-white border-orange-600 shadow-sm'
+								: 'bg-orange-50/60 border-orange-200 text-orange-800 hover:bg-orange-100/70'}"
 						>
 							<QrCode class="w-5 h-5" />
 							<span class="text-xs font-bold">QRIS</span>
@@ -2493,15 +2530,58 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 							</div>
 						</div>
 					{:else if $paymentMethod === 'DEBIT'}
-						<div class="pt-1 space-y-1">
-							<label for="pos-debit-ref" class="text-[10px] text-slate-600 font-mono block">NOMOR STRUK EDC / REFERENSI</label>
-							<input
-								id="pos-debit-ref"
-								type="text"
-								bind:value={$paymentRef}
-								placeholder="Contoh: EDC-BCA-987654"
-								class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono outline-none focus:border-blue-600 text-slate-900"
-							/>
+						<div class="pt-1">
+							<div class="p-2.5 rounded-lg bg-blue-50/80 border border-blue-200 space-y-2">
+								<div class="flex items-center justify-between text-[10px] font-mono">
+									<span class="font-black text-blue-800 uppercase tracking-wide flex items-center gap-1">
+										<CreditCard class="w-3.5 h-3.5 text-blue-600" />
+										DEBIT / EDC (PAS)
+									</span>
+									<span class="font-black text-blue-700">{formatCurrency(finalPayTotal)}</span>
+								</div>
+								<div>
+									<label for="pos-debit-ref" class="text-[10px] text-blue-900/80 font-mono font-semibold block mb-1">
+										NO. STRUK EDC / BANK (OPSIONAL)
+									</label>
+									<input
+										bind:this={debitRefInput}
+										id="pos-debit-ref"
+										type="text"
+										bind:value={$paymentRef}
+										placeholder="Contoh: EDC BCA / BRI / Mandiri..."
+										class="w-full bg-white border border-blue-300 rounded-lg px-2.5 py-2 text-xs font-mono outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 text-slate-900"
+									/>
+								</div>
+								<p class="text-[10px] text-blue-700/90 leading-snug">
+									Setelah gesek kartu berhasil, klik <strong>BAYAR & CETAK STRUK (F12)</strong>.
+								</p>
+							</div>
+						</div>
+					{:else if $paymentMethod === 'QRIS'}
+						<div class="pt-1">
+							<div class="p-2.5 rounded-lg bg-orange-50/80 border border-orange-200 space-y-2">
+								<div class="flex items-center justify-between text-[10px] font-mono">
+									<span class="font-black text-orange-800 uppercase tracking-wide flex items-center gap-1">
+										<QrCode class="w-3.5 h-3.5 text-orange-600" />
+										PEMBAYARAN QRIS (PAS)
+									</span>
+									<span class="font-black text-orange-700">{formatCurrency(finalPayTotal)}</span>
+								</div>
+								<button
+									type="button"
+									onclick={openQRIS}
+									disabled={$cart.length === 0 || finalPayTotal <= 0}
+									class="w-full py-2 px-3 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+								>
+									<QrCode class="w-3.5 h-3.5" />
+									<span>Tampilkan Kode QRIS (F10)</span>
+								</button>
+								<p class="text-[10px] text-orange-800/85 leading-snug">
+									{$cart.length === 0
+										? 'Tambahkan produk terlebih dahulu, lalu tampilkan QRIS atau klik Bayar (F12).'
+										: 'Setelah pembeli selesai scan & transfer masuk, klik Konfirmasi atau F12.'}
+								</p>
+							</div>
 						</div>
 					{/if}
 				</div>
@@ -2734,16 +2814,16 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		<div class="pos-panel bg-white border-slate-300 w-full max-w-sm max-h-[92vh] overflow-y-auto p-5 text-center space-y-3.5 shadow-2xl">
 			<div class="flex justify-between items-center pb-2 border-b border-slate-200">
 				<h3 class="font-bold text-slate-900 text-xs flex items-center gap-1.5">
-					<QrCode class="w-4 h-4 text-purple-600" />
+					<QrCode class="w-4 h-4 text-orange-600" />
 					Pembayaran QRIS
 				</h3>
 				<button onclick={closeQRISModal} class="text-slate-400 hover:text-slate-700 text-base cursor-pointer">✕</button>
 			</div>
 
 			<!-- Kartu Standar QRIS Indonesia -->
-			<div class="p-4 bg-slate-50 border-2 border-dashed border-purple-200 rounded-xl shadow-xs mx-auto w-[280px] sm:w-[320px]">
-				<div class="flex items-center justify-between pb-2 border-b border-slate-200 mb-3">
-					<span class="text-[11px] font-black tracking-wider text-rose-600 font-mono">QRIS</span>
+			<div class="p-4 bg-orange-50/40 border-2 border-dashed border-orange-300 rounded-xl shadow-xs mx-auto w-[280px] sm:w-[320px]">
+				<div class="flex items-center justify-between pb-2 border-b border-orange-200 mb-3">
+					<span class="text-[11px] font-black tracking-wider text-orange-600 font-mono">QRIS</span>
 					<span class="text-[10px] font-bold text-slate-700 truncate max-w-[150px]">{storeName}</span>
 				</div>
 				<div class="w-full aspect-square bg-white border border-slate-300 rounded-xl flex flex-col items-center justify-center mx-auto p-1.5 shadow-inner relative overflow-hidden">
@@ -2754,8 +2834,8 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 							class="w-full h-full object-contain"
 						/>
 						<div class="absolute inset-0 flex items-center justify-center pointer-events-none">
-							<div class="w-7 h-7 bg-white rounded shadow-xs border border-purple-300 flex items-center justify-center">
-								<span class="text-[9px] font-black text-purple-700 font-mono">99</span>
+							<div class="w-7 h-7 bg-white rounded shadow-xs border border-orange-300 flex items-center justify-center">
+								<span class="text-[9px] font-black text-orange-600 font-mono">99</span>
 							</div>
 						</div>
 					{:else}
@@ -2808,10 +2888,11 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Bantuan Shortcut:</span><span class="kbd-badge">F1</span></div>
 				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Pindai / Ketik Barcode:</span><span class="kbd-badge">F2</span></div>
 				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Split Payment (Tunai+Non-Tunai):</span><span class="kbd-badge">F4</span></div>
+				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Pilih Pembayaran Debit (EDC):</span><span class="kbd-badge text-blue-800 border-blue-300 bg-blue-50">F6</span></div>
 				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Buka Katalog Cepat (Pilih Barang):</span><span class="kbd-badge text-purple-800 border-purple-300 bg-purple-50">F7</span></div>
-				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Pilih Pembayaran Tunai:</span><span class="kbd-badge">F8</span></div>
+				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Pilih Pembayaran Tunai:</span><span class="kbd-badge text-emerald-800 border-emerald-300 bg-emerald-50">F8</span></div>
 				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Catat Kas Keluar Laci:</span><span class="kbd-badge">F9</span></div>
-				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Generate QRIS Dinamis:</span><span class="kbd-badge">F10</span></div>
+				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Pilih Pembayaran QRIS:</span><span class="kbd-badge text-orange-800 border-orange-300 bg-orange-50">F10</span></div>
 				<div class="flex justify-between py-1 border-b border-slate-100"><span class="text-slate-600">Ganti / Tutup Shift (Z-Report):</span><span class="kbd-badge">F11</span></div>
 				<div class="flex justify-between py-1"><span class="text-slate-600">Cetak Struk & Selesai:</span><span class="kbd-badge text-emerald-800 border-emerald-300 bg-emerald-50">F12</span></div>
 			</div>
@@ -3269,7 +3350,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 					<ChevronDown class="w-4 h-4 text-slate-400 group-open:rotate-180 transition-transform" />
 				</summary>
 				<div class="p-4 border-t border-slate-200 space-y-3 bg-white rounded-b-xl">
-					<div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+					<div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
 						<div class="p-3 bg-slate-50 border border-slate-200 rounded-lg">
 							<span class="text-[10px] text-slate-500 font-bold block uppercase tracking-wide">Total Omzet Shift</span>
 							<span class="text-sm font-black text-slate-900 font-mono block mt-0.5">{formatCurrency(totalGrossSales)}</span>
@@ -3280,10 +3361,15 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 							<span class="text-sm font-black text-slate-900 font-mono block mt-0.5">{formatCurrency(totalCashSales)}</span>
 							<span class="text-[10px] text-emerald-700 leading-tight block mt-1 font-medium">Masuk langsung ke laci kasir.</span>
 						</div>
-						<div class="p-3 bg-sky-50 border border-sky-200 rounded-lg col-span-2 sm:col-span-1">
-							<span class="text-[10px] text-sky-700 font-bold block uppercase tracking-wide">Non-Tunai (QRIS/Trf)</span>
-							<span class="text-sm font-black text-slate-900 font-mono block mt-0.5">{formatCurrency(totalQrisSales + totalTransferSales)}</span>
-							<span class="text-[10px] text-sky-700 leading-tight block mt-1 font-medium">Masuk ke rekening bank toko.</span>
+						<div class="p-3 bg-blue-50/80 border border-blue-200 rounded-lg">
+							<span class="text-[10px] text-blue-700 font-bold block uppercase tracking-wide">Debit (EDC)</span>
+							<span class="text-sm font-black text-slate-900 font-mono block mt-0.5">{formatCurrency(totalTransferSales)}</span>
+							<span class="text-[10px] text-blue-700 leading-tight block mt-1 font-medium">Masuk rekening bank toko.</span>
+						</div>
+						<div class="p-3 bg-orange-50/80 border border-orange-200 rounded-lg">
+							<span class="text-[10px] text-orange-700 font-bold block uppercase tracking-wide">QRIS</span>
+							<span class="text-sm font-black text-slate-900 font-mono block mt-0.5">{formatCurrency(totalQrisSales)}</span>
+							<span class="text-[10px] text-orange-700 leading-tight block mt-1 font-medium">Masuk rekening QRIS toko.</span>
 						</div>
 					</div>
 				</div>
@@ -3379,7 +3465,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		<div class="flex justify-between font-bold"><span>Total Omzet Shift:</span><span>{formatCurrency(totalGrossSales)}</span></div>
 		<div class="flex justify-between"><span>• Penjualan Tunai Laci:</span><span>{formatCurrency(totalCashSales)}</span></div>
 		<div class="flex justify-between"><span>• Penjualan QRIS (Bank):</span><span>{formatCurrency(totalQrisSales)}</span></div>
-		<div class="flex justify-between"><span>• Penjualan Transfer:</span><span>{formatCurrency(totalTransferSales)}</span></div>
+		<div class="flex justify-between"><span>• Penjualan Debit/Trf:</span><span>{formatCurrency(totalTransferSales)}</span></div>
 	</div>
 
 	{#if cashOutEntries.length > 0}

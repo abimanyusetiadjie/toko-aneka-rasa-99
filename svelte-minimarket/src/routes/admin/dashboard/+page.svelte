@@ -41,6 +41,7 @@
 
 	let isPdfModalOpen = $state(false);
 	let txFilter = $state<'ALL' | 'POS' | 'SHOPEE'>('POS');
+	let txPaymentFilter = $state<'ALL' | 'CASH' | 'DEBIT' | 'QRIS'>('ALL');
 	let txSearch = $state('');
 	let showAllTransactions = $state(false);
 
@@ -132,7 +133,15 @@
 	});
 
 	let filteredTransactions = $derived(
-		filterDashboardTransactions(data.recentTransactions || [], txFilter, txSearch)
+		filterDashboardTransactions(data.recentTransactions || [], txFilter, txSearch, txPaymentFilter)
+	);
+
+	let paymentMethodList = $derived(data.paymentMethods || []);
+	let activePaymentSlices = $derived(
+		paymentMethodList.filter((p: any) => Number(p.amount || 0) > 0)
+	);
+	let totalPaymentCollected = $derived(
+		paymentMethodList.reduce((acc: number, p: any) => acc + Number(p.amount || 0), 0)
 	);
 
 	let completedTransactions = $derived(
@@ -203,20 +212,21 @@
 		if (paymentChartContainer) {
 			if (paymentChart) paymentChart.destroy();
 
-			const labels = (data.paymentMethods || []).map((p: any) => p.label);
-			const series = (data.paymentMethods || []).map((p: any) => p.amount);
-			const colors = (data.paymentMethods || []).map((p: any) => p.color);
+			const active = (data.paymentMethods || []).filter((p: any) => Number(p.amount || 0) > 0);
+			const labels = active.length > 0 ? active.map((p: any) => p.label) : ['Belum Ada Pembayaran'];
+			const series = active.length > 0 ? active.map((p: any) => Number(p.amount || 0)) : [1];
+			const colors = active.length > 0 ? active.map((p: any) => p.color) : ['#CBD5E1'];
 
 			const options = {
 				chart: {
 					type: 'donut',
-					height: 310,
+					height: 255,
 					fontFamily: 'inherit',
 					animations: { enabled: true, speed: 600 }
 				},
-				series: series.length > 0 ? series : [1],
-				labels: labels.length > 0 ? labels : ['Belum Ada Pembayaran'],
-				colors: colors.length > 0 ? colors : ['#94A3B8'],
+				series,
+				labels,
+				colors,
 				plotOptions: {
 					pie: {
 						donut: {
@@ -231,11 +241,12 @@
 								},
 								value: {
 									show: true,
-									fontSize: '16px',
+									fontSize: '15px',
 									fontWeight: 800,
 									fontFamily: 'monospace',
 									color: '#0F172A',
-									formatter: (val: number) => formatCurrency(Number(val))
+									formatter: (val: number) =>
+										active.length > 0 ? formatCurrency(Number(val)) : 'Rp 0'
 								},
 								total: {
 									show: true,
@@ -245,6 +256,7 @@
 									fontWeight: 700,
 									color: '#64748B',
 									formatter: (w: any) => {
+										if (active.length === 0) return 'Rp 0';
 										const total = w.globals.seriesTotals.reduce((a: number, b: number) => a + b, 0);
 										return formatCurrency(total);
 									}
@@ -264,7 +276,8 @@
 				tooltip: {
 					theme: 'light',
 					y: {
-						formatter: (val: number) => formatCurrency(val)
+						formatter: (val: number) =>
+							active.length > 0 ? formatCurrency(val) : 'Belum ada transaksi'
 					}
 				}
 			};
@@ -276,14 +289,15 @@
 
 	function updateCharts() {
 		if (paymentChart && data.paymentMethods) {
-			const labels = data.paymentMethods.map((p: any) => p.label);
-			const series = data.paymentMethods.map((p: any) => p.amount);
-			const colors = data.paymentMethods.map((p: any) => p.color);
+			const active = data.paymentMethods.filter((p: any) => Number(p.amount || 0) > 0);
+			const labels = active.length > 0 ? active.map((p: any) => p.label) : ['Belum Ada Pembayaran'];
+			const series = active.length > 0 ? active.map((p: any) => Number(p.amount || 0)) : [1];
+			const colors = active.length > 0 ? active.map((p: any) => p.color) : ['#CBD5E1'];
 			paymentChart.updateOptions({
 				labels,
 				colors
 			});
-			paymentChart.updateSeries(series.length > 0 ? series : [1]);
+			paymentChart.updateSeries(series);
 		}
 	}
 
@@ -483,6 +497,23 @@
 					<td class="text-center">${data.shopeeCount}</td>
 					<td class="text-center">${data.channelBreakdown.shopeePercent}%</td>
 				</tr>
+			</table>
+
+			<table class="kpi-table">
+				<tr class="kpi-header">
+					<td>Metode Pembayaran Kasir</td>
+					<td class="text-center">Jumlah Transaksi</td>
+					<td class="text-right">Total Nominal (Rp)</td>
+					<td class="text-center">Porsi (%)</td>
+				</tr>
+				${(data.paymentMethods || []).map((pm: any) => `
+					<tr>
+						<td style="font-weight: bold; color: ${pm.color};">${pm.label}</td>
+						<td class="text-center">${pm.count || 0}</td>
+						<td class="currency">${formatCurrency(pm.amount || 0)}</td>
+						<td class="text-center">${pm.percent || 0}%</td>
+					</tr>
+				`).join('')}
 			</table>
 
 			<table class="data-table">
@@ -1089,19 +1120,71 @@
 			</div>
 		</div>
 
-		<!-- Komposisi Pembayaran -->
-		<div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-3">
-			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2.5 border-b border-slate-100">
+		<!-- Komposisi Pembayaran (Tunai Hijau, Debit Biru, QRIS Orange) -->
+		<div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs flex flex-col justify-between space-y-3.5">
+			<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
 				<div>
 					<h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
-						<CreditCard class="w-4 h-4 text-purple-600" />
+						<CreditCard class="w-4 h-4 text-blue-600" />
 						Komposisi Pembayaran
 					</h3>
-					<p class="text-xs text-slate-500">Metode bayar yang paling sering dipakai pembeli</p>
+					<p class="text-xs text-slate-500">Rincian pemasukan kasir berdasarkan Tunai, Debit (EDC), dan QRIS</p>
 				</div>
+				<span class="text-[11px] font-mono font-bold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-0.5 rounded-full self-start sm:self-auto">
+					Total: {formatCurrency(totalPaymentCollected)}
+				</span>
 			</div>
+
+			<!-- 3 Kartu Metode Pembayaran Utama (Tunai Hijau | Debit Biru | QRIS Orange) -->
+			<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+				{#each paymentMethodList.slice(0, 3) as pm (pm.method)}
+					{@const cardStyle =
+						pm.method === 'CASH'
+							? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+							: pm.method === 'DEBIT'
+								? 'bg-blue-50/80 border-blue-200 text-blue-900'
+								: 'bg-orange-50/80 border-orange-200 text-orange-900'}
+					{@const badgeStyle =
+						pm.method === 'CASH'
+							? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+							: pm.method === 'DEBIT'
+								? 'bg-blue-100 text-blue-800 border-blue-300'
+								: 'bg-orange-100 text-orange-800 border-orange-300'}
+					<div class="p-3 rounded-xl border {cardStyle} flex flex-col justify-between gap-1.5">
+						<div class="flex items-center justify-between gap-1">
+							<span class="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wide">
+								<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: {pm.color}"></span>
+								{pm.shortLabel || pm.label}
+							</span>
+							<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border {badgeStyle}">
+								{pm.percent}%
+							</span>
+						</div>
+						<div class="text-base sm:text-lg font-black font-mono text-slate-900 leading-tight">
+							{formatCurrency(pm.amount)}
+						</div>
+						<div class="text-[10px] font-semibold opacity-80">
+							{pm.count} transaksi selesai
+						</div>
+					</div>
+				{/each}
+			</div>
+
+			{#if paymentMethodList.length > 3}
+				<div class="flex flex-wrap gap-2">
+					{#each paymentMethodList.slice(3) as extra (extra.method)}
+						<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+							<span class="w-2 h-2 rounded-full" style="background-color: {extra.color}"></span>
+							<span class="font-bold text-slate-700">{extra.label}:</span>
+							<span class="font-mono font-bold text-slate-900">{formatCurrency(extra.amount)}</span>
+							<span class="text-slate-500">({extra.count} trx • {extra.percent}%)</span>
+						</div>
+					{/each}
+				</div>
+			{/if}
+
 			<div class="w-full flex-1 flex items-center justify-center overflow-hidden">
-				<div bind:this={paymentChartContainer} class="w-full min-h-[300px] flex items-center justify-center"></div>
+				<div bind:this={paymentChartContainer} class="w-full min-h-[250px] flex items-center justify-center"></div>
 			</div>
 		</div>
 	</section>
@@ -1252,6 +1335,46 @@
 							: 'text-slate-600 hover:text-slate-900'}"
 					>
 						Shopee
+					</button>
+				</div>
+
+				<!-- Filter Cepat Metode Bayar: Semua | Tunai | Debit | QRIS -->
+				<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold gap-0.5">
+					<button
+						type="button"
+						onclick={() => (txPaymentFilter = 'ALL')}
+						class="px-2 py-1 rounded-md transition-all cursor-pointer {txPaymentFilter === 'ALL'
+							? 'bg-white text-slate-900 shadow-xs'
+							: 'text-slate-600 hover:text-slate-900'}"
+					>
+						Semua Metode
+					</button>
+					<button
+						type="button"
+						onclick={() => (txPaymentFilter = 'CASH')}
+						class="px-2 py-1 rounded-md transition-all cursor-pointer {txPaymentFilter === 'CASH'
+							? 'bg-emerald-600 text-white shadow-xs'
+							: 'text-emerald-700 hover:bg-emerald-50'}"
+					>
+						Tunai
+					</button>
+					<button
+						type="button"
+						onclick={() => (txPaymentFilter = 'DEBIT')}
+						class="px-2 py-1 rounded-md transition-all cursor-pointer {txPaymentFilter === 'DEBIT'
+							? 'bg-blue-600 text-white shadow-xs'
+							: 'text-blue-700 hover:bg-blue-50'}"
+					>
+						Debit
+					</button>
+					<button
+						type="button"
+						onclick={() => (txPaymentFilter = 'QRIS')}
+						class="px-2 py-1 rounded-md transition-all cursor-pointer {txPaymentFilter === 'QRIS'
+							? 'bg-orange-500 text-white shadow-xs'
+							: 'text-orange-700 hover:bg-orange-50'}"
+					>
+						QRIS
 					</button>
 				</div>
 
@@ -1429,10 +1552,13 @@
 					<span class="text-base font-black font-mono text-slate-900 block mt-0.5">{formatCurrency(displayedShiftTotals.totalCashSales)}</span>
 					<span class="text-[10px] text-blue-700">Kas Keluar: -{formatCurrency(displayedShiftTotals.totalExpenses)}</span>
 				</div>
-				<div class="p-3 rounded-xl bg-sky-50/70 border border-sky-200">
-					<span class="text-[10px] font-bold uppercase tracking-wider text-sky-700 block">Total Non-Tunai (QRIS/Trf)</span>
+				<div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+					<span class="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">Total Non-Tunai (Debit & QRIS)</span>
 					<span class="text-base font-black font-mono text-slate-900 block mt-0.5">{formatCurrency(displayedShiftTotals.totalNonCashSales)}</span>
-					<span class="text-[10px] text-sky-700">Langsung masuk rekening bank</span>
+					<div class="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-bold">
+						<span class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">Debit: {formatCurrency(displayedShiftTotals.totalDebitSales)}</span>
+						<span class="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200">QRIS: {formatCurrency(displayedShiftTotals.totalQrisSales)}</span>
+					</div>
 				</div>
 				<div class="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200">
 					<span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">Total Setoran ke Owner</span>
@@ -1507,8 +1633,20 @@
 										<span class="text-[10px] text-slate-400 font-sans">{shift.transactions_count} struk</span>
 									{/if}
 								</td>
-								<td class="py-3 px-3 text-right font-mono text-sky-700 font-semibold">
-									{nonCash > 0 ? `+${nonCash.toLocaleString('id-ID')}` : '-'}
+								<td class="py-3 px-3 text-right font-mono text-slate-800 font-semibold">
+									{#if nonCash > 0}
+										<span class="block font-bold">+{nonCash.toLocaleString('id-ID')}</span>
+										<div class="flex justify-end gap-1 mt-0.5 text-[9px] font-sans font-bold">
+											{#if Number(shift.total_transfer_sales || 0) > 0}
+												<span class="px-1 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">Debit {Number(shift.total_transfer_sales).toLocaleString('id-ID')}</span>
+											{/if}
+											{#if Number(shift.total_qris_sales || 0) > 0}
+												<span class="px-1 py-0.2 rounded bg-orange-50 text-orange-700 border border-orange-200">QRIS {Number(shift.total_qris_sales).toLocaleString('id-ID')}</span>
+											{/if}
+										</div>
+									{:else}
+										-
+									{/if}
 								</td>
 								<td class="py-3 px-3 text-right font-mono text-rose-600">
 									{Number(shift.total_expenses || 0) > 0 ? `-${Number(shift.total_expenses).toLocaleString('id-ID')}` : '0'}
@@ -1722,6 +1860,41 @@
 								<td class="p-2 border-r border-slate-300">TOTAL GABUNGAN</td>
 								<td class="p-2 text-center border-r border-slate-300">{m?.count || 0} Transaksi</td>
 								<td class="p-2 text-right font-mono border-r border-slate-300">{formatCurrency(m?.revenue || 0)}</td>
+								<td class="p-2 text-center">100%</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+
+				<!-- 2b. Rekapitulasi Metode Pembayaran Kasir (Tunai, Debit, QRIS) -->
+				<div>
+					<h3 class="text-xs font-black uppercase tracking-wider text-slate-700 mb-2">
+						2B. REKAPITULASI METODE PEMBAYARAN (TUNAI, DEBIT & QRIS)
+					</h3>
+					<table class="w-full border-collapse border border-slate-300 text-xs">
+						<thead>
+							<tr class="bg-slate-100 text-slate-700 font-bold border-b border-slate-300">
+								<th class="p-2 text-left border-r border-slate-300">Metode Pembayaran</th>
+								<th class="p-2 text-center border-r border-slate-300">Jumlah Transaksi</th>
+								<th class="p-2 text-right border-r border-slate-300">Total Pemasukan (Rp)</th>
+								<th class="p-2 text-center">Porsi (%)</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-slate-200">
+							{#each paymentMethodList as pm (pm.method)}
+								<tr>
+									<td class="p-2 font-bold border-r border-slate-300" style="color: {pm.color};">{pm.label}</td>
+									<td class="p-2 text-center border-r border-slate-300">{pm.count} Transaksi</td>
+									<td class="p-2 text-right font-mono font-bold text-slate-900 border-r border-slate-300">{formatCurrency(pm.amount)}</td>
+									<td class="p-2 text-center font-bold text-slate-700">{pm.percent}%</td>
+								</tr>
+							{/each}
+							<tr class="bg-slate-100 font-black">
+								<td class="p-2 border-r border-slate-300">TOTAL KAS MASUK PEMBAYARAN</td>
+								<td class="p-2 text-center border-r border-slate-300">
+									{paymentMethodList.reduce((acc: number, p: any) => acc + Number(p.count || 0), 0)} Transaksi
+								</td>
+								<td class="p-2 text-right font-mono border-r border-slate-300">{formatCurrency(totalPaymentCollected)}</td>
 								<td class="p-2 text-center">100%</td>
 							</tr>
 						</tbody>

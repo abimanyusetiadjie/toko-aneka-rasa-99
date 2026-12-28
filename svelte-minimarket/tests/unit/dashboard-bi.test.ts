@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
 	aggregateSystemInventory,
+	buildPaymentMethodBreakdown,
 	buildTransactionDetailSummary,
 	filterDashboardTransactions
 } from '../../src/lib/services/dashboard-bi';
@@ -101,16 +102,38 @@ describe('Unit Tests: BI Dashboard Inventory Quantity & Receipt Detail Logic', (
 		expect(detail.discount_amount).toBe(5000);
 	});
 
-	it('Filters receipt history by channel tab and search query (receipt, cashier, payment ref)', () => {
+	it('Filters receipt history by channel tab, payment method, and search query', () => {
 		const rows = [
 			{ receipt_number: 'RCPT-001', channel: 'POS', cashier_name: 'Marisa', payment_method: 'CASH', payment_reference: '' },
 			{ receipt_number: 'RCPT-002', channel: 'POS', cashier_name: 'Siti', payment_method: 'QRIS', payment_reference: 'QRIS BRI' },
+			{ receipt_number: 'RCPT-003', channel: 'POS', cashier_name: 'Tetik', payment_method: 'DEBIT', payment_reference: 'EDC BCA' },
 			{ receipt_number: 'SHP-999', channel: 'SHOPEE', cashier_name: 'Shopee Auto', payment_method: 'SHOPEEPAY', payment_reference: 'SPX' }
 		];
 
-		expect(filterDashboardTransactions(rows, 'POS', '')).toHaveLength(2);
+		expect(filterDashboardTransactions(rows, 'POS', '')).toHaveLength(3);
 		expect(filterDashboardTransactions(rows, 'SHOPEE', '')).toHaveLength(1);
 		expect(filterDashboardTransactions(rows, 'ALL', 'qris bri')).toHaveLength(1);
 		expect(filterDashboardTransactions(rows, 'POS', 'marisa')).toHaveLength(1);
+		expect(filterDashboardTransactions(rows, 'POS', '', 'DEBIT')).toHaveLength(1);
+		expect(filterDashboardTransactions(rows, 'POS', '', 'QRIS')).toHaveLength(1);
+		expect(filterDashboardTransactions(rows, 'POS', '', 'CASH')).toHaveLength(1);
+	});
+
+	it('Builds BI payment breakdown with green CASH, blue DEBIT, and orange QRIS in fixed order', () => {
+		const emptyBreakdown = buildPaymentMethodBreakdown([]);
+		expect(emptyBreakdown.map((p) => p.method)).toEqual(['CASH', 'DEBIT', 'QRIS']);
+		expect(emptyBreakdown.find((p) => p.method === 'CASH')?.color).toBe('#10B981');
+		expect(emptyBreakdown.find((p) => p.method === 'DEBIT')?.color).toBe('#2563EB');
+		expect(emptyBreakdown.find((p) => p.method === 'QRIS')?.color).toBe('#F97316');
+
+		const activeBreakdown = buildPaymentMethodBreakdown([
+			{ method: 'CASH', total_amount: 500000, tx_count: 5 },
+			{ method: 'DEBIT', total_amount: 300000, tx_count: 2 },
+			{ method: 'QRIS', total_amount: 200000, tx_count: 3 }
+		]);
+		expect(activeBreakdown.find((p) => p.method === 'CASH')?.percent).toBe(50);
+		expect(activeBreakdown.find((p) => p.method === 'DEBIT')?.percent).toBe(30);
+		expect(activeBreakdown.find((p) => p.method === 'QRIS')?.percent).toBe(20);
+		expect(activeBreakdown.find((p) => p.method === 'DEBIT')?.label).toBe('Debit (EDC)');
 	});
 });

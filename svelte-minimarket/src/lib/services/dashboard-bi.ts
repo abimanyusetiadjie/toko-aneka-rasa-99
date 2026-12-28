@@ -283,8 +283,98 @@ export function aggregateSystemInventory(
 	};
 }
 
+export interface PaymentMethodBreakdownItem {
+	method: string;
+	label: string;
+	shortLabel: string;
+	amount: number;
+	count: number;
+	color: string;
+	percent: number;
+}
+
+export const PAYMENT_METHOD_META: Record<
+	string,
+	{ label: string; shortLabel: string; color: string }
+> = {
+	CASH: { label: 'Tunai (Kasir Toko)', shortLabel: 'Tunai', color: '#10B981' },
+	DEBIT: { label: 'Debit (EDC)', shortLabel: 'Debit', color: '#2563EB' },
+	QRIS: { label: 'QRIS', shortLabel: 'QRIS', color: '#F97316' },
+	TRANSFER: { label: 'Transfer Bank', shortLabel: 'Transfer', color: '#0EA5E9' },
+	SHOPEEPAY: { label: 'Marketplace Shopee', shortLabel: 'ShopeePay', color: '#D97706' }
+};
+
+const CORE_POS_PAYMENT_ORDER = ['CASH', 'DEBIT', 'QRIS'] as const;
+
 /**
- * Filters dashboard receipt ledger rows by channel tab and free-text query.
+ * Normalizes payment breakdown rows for BI Dashboard & Reports.
+ * Always includes core POS methods (CASH = green, DEBIT = blue, QRIS = orange)
+ * in stable order, followed by any additional active methods (e.g. TRANSFER, SHOPEEPAY).
+ */
+export function buildPaymentMethodBreakdown(
+	rawRows: Array<{ method?: string; total_amount?: number; tx_count?: number }> | null | undefined
+): PaymentMethodBreakdownItem[] {
+	const totalsByMethod = new Map<string, { amount: number; count: number }>();
+
+	for (const row of rawRows || []) {
+		const rawKey = String(row?.method || 'CASH').trim().toUpperCase();
+		const key = rawKey || 'CASH';
+		const prev = totalsByMethod.get(key) || { amount: 0, count: 0 };
+		prev.amount += Math.max(0, Math.round(Number(row?.total_amount || 0)));
+		prev.count += Math.max(0, Math.round(Number(row?.tx_count || 0)));
+		totalsByMethod.set(key, prev);
+	}
+
+	const items: PaymentMethodBreakdownItem[] = [];
+	const included = new Set<string>();
+
+	for (const coreKey of CORE_POS_PAYMENT_ORDER) {
+		const meta = PAYMENT_METHOD_META[coreKey];
+		const entry = totalsByMethod.get(coreKey) || { amount: 0, count: 0 };
+		items.push({
+			method: coreKey,
+			label: meta.label,
+			shortLabel: meta.shortLabel,
+			amount: entry.amount,
+			count: entry.count,
+			color: meta.color,
+			percent: 0
+		});
+		included.add(coreKey);
+	}
+
+	const extras: PaymentMethodBreakdownItem[] = [];
+	for (const [key, entry] of totalsByMethod.entries()) {
+		if (included.has(key)) continue;
+		if (entry.amount <= 0 && entry.count <= 0) continue;
+		const meta = PAYMENT_METHOD_META[key] || {
+			label: key,
+			shortLabel: key,
+			color: '#64748B'
+		};
+		extras.push({
+			method: key,
+			label: meta.label,
+			shortLabel: meta.shortLabel,
+			amount: entry.amount,
+			count: entry.count,
+			color: meta.color,
+			percent: 0
+		});
+	}
+	extras.sort((a, b) => b.amount - a.amount);
+
+	const combined = [...items, ...extras];
+	const grandTotal = combined.reduce((sum, p) => sum + p.amount, 0);
+	for (const item of combined) {
+		item.percent = grandTotal > 0 ? Math.round((item.amount / grandTotal) * 1000) / 10 : 0;
+	}
+
+	return combined;
+}
+
+/**
+ * Filters dashboard receipt ledger rows by channel tab, optional payment method, and free-text query.
  */
 export function filterDashboardTransactions<
 	T extends {
@@ -295,11 +385,24 @@ export function filterDashboardTransactions<
 		payment_reference?: string;
 		customer_name?: string;
 	}
->(rows: T[], channelFilter: 'ALL' | 'POS' | 'SHOPEE', queryText: string): T[] {
+>(
+	rows: T[],
+	channelFilter: 'ALL' | 'POS' | 'SHOPEE',
+	queryText: string,
+	paymentFilter: 'ALL' | 'CASH' | 'DEBIT' | 'QRIS' = 'ALL'
+): T[] {
 	const q = String(queryText || '').trim().toLowerCase();
 	return (rows || []).filter((tx) => {
 		if (channelFilter === 'POS' && tx.channel === 'SHOPEE') return false;
 		if (channelFilter === 'SHOPEE' && tx.channel !== 'SHOPEE') return false;
+		if (paymentFilter !== 'ALL') {
+			const method = String(tx.payment_method || 'CASH').toUpperCase();
+			if (paymentFilter === 'DEBIT') {
+				if (method !== 'DEBIT' && method !== 'TRANSFER') return false;
+			} else if (method !== paymentFilter) {
+				return false;
+			}
+		}
 		if (!q) return true;
 
 		return (

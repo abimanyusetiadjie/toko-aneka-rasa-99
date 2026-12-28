@@ -1,7 +1,10 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { query, getDbRecentShifts } from '$lib/server/db';
-import type { SystemInventorySummary } from '$lib/services/dashboard-bi';
+import {
+	buildPaymentMethodBreakdown,
+	type SystemInventorySummary
+} from '$lib/services/dashboard-bi';
 
 const EMPTY_INVENTORY_SUMMARY: SystemInventorySummary = {
 	total_sku: 0,
@@ -224,15 +227,34 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 				GROUP BY COALESCE(c.name, 'Lainnya')
 				ORDER BY total_qty DESC, category_name ASC
 			`),
-			// 10. Komposisi Metode Pembayaran (Cash, QRIS, dsb)
+			// 10. Komposisi Metode Pembayaran (Tunai, Debit, QRIS — akurat termasuk Split Pay)
 			query(`
-				SELECT 
-					COALESCE(t.payment_method, 'CASH') as method,
-					COALESCE(SUM(t.total_amount), 0)::float as total_amount,
-					COUNT(t.id)::int as tx_count
-				FROM transactions t
-				WHERE t.status = 'COMPLETED' ${txFilterSql}
-				GROUP BY COALESCE(t.payment_method, 'CASH')
+				SELECT
+					method,
+					COALESCE(SUM(net_amount), 0)::float AS total_amount,
+					COUNT(DISTINCT tx_id)::int AS tx_count
+				FROM (
+					SELECT
+						t.id AS tx_id,
+						UPPER(COALESCE(tp.payment_method, t.payment_method, 'CASH')) AS method,
+						GREATEST(0, COALESCE(tp.amount, 0) - COALESCE(tp.change_given, 0))::float AS net_amount
+					FROM transactions t
+					JOIN transaction_payments tp ON tp.transaction_id = t.id
+					WHERE t.status = 'COMPLETED' ${txFilterSql}
+
+					UNION ALL
+
+					SELECT
+						t.id AS tx_id,
+						UPPER(COALESCE(t.payment_method, 'CASH')) AS method,
+						COALESCE(t.total_amount, 0)::float AS net_amount
+					FROM transactions t
+					WHERE t.status = 'COMPLETED' ${txFilterSql}
+					  AND NOT EXISTS (
+						SELECT 1 FROM transaction_payments tp2 WHERE tp2.transaction_id = t.id
+					  )
+				) pay_summary
+				GROUP BY method
 			`)
 		]);
 
@@ -420,50 +442,9 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 		};
 
 		// ==========================================
-		// 🍩 Visual 2: Komposisi Metode Pembayaran (Donut)
+		// 🍩 Visual 2: Komposisi Metode Pembayaran (Tunai Hijau, Debit Biru, QRIS Orange)
 		// ==========================================
-		const colorMap: Record<string, { label: string; color: string }> = {
-			CASH: { label: 'Tunai (Kasir Toko)', color: '#10B981' },
-			QRIS: { label: 'QRIS Dinamis', color: '#0284C7' },
-			DEBIT: { label: 'Kartu Debit', color: '#8B5CF6' },
-			TRANSFER: { label: 'Transfer Bank', color: '#6366F1' },
-			SHOPEEPAY: { label: 'Marketplace Shopee', color: '#EA580C' }
-		};
-
-		const paymentMethods: Array<{
-			method: string;
-			label: string;
-			amount: number;
-			count: number;
-			color: string;
-			percent: number;
-		}> = [];
-
-		for (const row of (paymentMethodRows as any[]) || []) {
-			const key = (row.method || 'CASH').toUpperCase();
-			const meta = colorMap[key] || { label: key, color: '#64748B' };
-			paymentMethods.push({
-				method: key,
-				label: meta.label,
-				amount: Number(row.total_amount) || 0,
-				count: Number(row.tx_count) || 0,
-				color: meta.color,
-				percent: 0
-			});
-		}
-
-		if (paymentMethods.length === 0) {
-			paymentMethods.push(
-				{ method: 'CASH', label: 'Tunai (Kasir Toko)', amount: 0, count: 0, color: '#10B981', percent: 50 },
-				{ method: 'QRIS', label: 'QRIS Dinamis', amount: 0, count: 0, color: '#0284C7', percent: 50 }
-			);
-		}
-
-		const grandTotalPay = paymentMethods.reduce((acc, p) => acc + p.amount, 0);
-		for (const p of paymentMethods) {
-			p.percent = grandTotalPay > 0 ? Math.round((p.amount / grandTotalPay) * 1000) / 10 : 0;
-		}
-		paymentMethods.sort((a, b) => b.amount - a.amount);
+		const paymentMethods = buildPaymentMethodBreakdown(paymentMethodRows as any[]);
 
 		const recentShifts = await getDbRecentShifts();
 

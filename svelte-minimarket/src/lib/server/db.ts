@@ -827,15 +827,30 @@ function executeInMemoryFallback<T>(text: string, params: any[] = []): T[] {
 	}
 
 	// 10.7 BI Payment Methods Breakdown
-	if (sql.includes("GROUP BY COALESCE(t.payment_method, 'CASH')")) {
+	if (sql.includes(') pay_summary') || sql.includes("GROUP BY COALESCE(t.payment_method, 'CASH')")) {
 		const offlineTxs = getOfflineDashboardTransactions().filter((t) => t.status === 'COMPLETED' && t.channel !== 'SHOPEE');
 		const byMethod = new Map<string, { method: string; total_amount: number; tx_count: number }>();
 		for (const tx of offlineTxs) {
-			const m = String(tx.payment_method || 'CASH').toUpperCase();
-			const cur = byMethod.get(m) || { method: m, total_amount: 0, tx_count: 0 };
-			cur.total_amount += Number(tx.total_amount || 0);
-			cur.tx_count += 1;
-			byMethod.set(m, cur);
+			if (Array.isArray(tx.payments) && tx.payments.length > 0) {
+				const seenInTx = new Set<string>();
+				for (const p of tx.payments) {
+					const m = String(p.payment_method || tx.payment_method || 'CASH').toUpperCase();
+					const net = Math.max(0, Number(p.amount || 0) - Number(p.change_given || 0));
+					const cur = byMethod.get(m) || { method: m, total_amount: 0, tx_count: 0 };
+					cur.total_amount += net;
+					if (!seenInTx.has(m)) {
+						cur.tx_count += 1;
+						seenInTx.add(m);
+					}
+					byMethod.set(m, cur);
+				}
+			} else {
+				const m = String(tx.payment_method || 'CASH').toUpperCase();
+				const cur = byMethod.get(m) || { method: m, total_amount: 0, tx_count: 0 };
+				cur.total_amount += Number(tx.total_amount || 0);
+				cur.tx_count += 1;
+				byMethod.set(m, cur);
+			}
 		}
 		return Array.from(byMethod.values()) as any;
 	}
