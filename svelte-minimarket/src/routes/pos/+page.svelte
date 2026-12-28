@@ -13,6 +13,8 @@
 	import {
 		DEFAULT_SHIFT_STARTING_CASH,
 		OPENING_CASH_PRESETS,
+		PETTY_CASH_CATEGORIES,
+		PETTY_CASH_QUICK_AMOUNTS,
 		calculateShiftDepositBreakdown,
 		calculateShiftExpectedCash,
 		formatShiftLabel,
@@ -395,7 +397,12 @@
 		})
 	);
 
-	async function handleAddExpense(payload: { category: string; amount: number; notes: string }) {
+	let showClosingInlineExpense = $state(false);
+	let inlineExpCategory = $state<string>(PETTY_CASH_CATEGORIES[0]);
+	let inlineExpAmount = $state<number>(0);
+	let inlineExpNotes = $state('');
+
+	async function handleAddExpense(payload: { category: string; amount: number; notes: string; cashier?: string }) {
 		if (!payload.amount || payload.amount <= 0) {
 			displayActionableError('Nominal Tidak Valid', 'Silakan masukkan nominal kas keluar di atas Rp 0.');
 			return;
@@ -408,7 +415,7 @@
 			category: payload.category,
 			amount: Math.round(payload.amount),
 			notes: payload.notes.trim() || payload.category,
-			cashier: cashierName,
+			cashier: (payload.cashier || trimmedClosingPersonName || cashierName || 'Kasir').trim(),
 			created_at: new Date().toISOString()
 		};
 
@@ -563,6 +570,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				total_qris_sales: totalQrisSales,
 				total_transfer_sales: totalTransferSales,
 				total_expenses: totalExpenses,
+				expenses_detail: cashOutEntries,
 				expected_drawer_cash: expectedDrawerCash,
 				actual_physical_cash: countedPhysicalCash,
 				cash_difference: cashDifference,
@@ -588,6 +596,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			countedPhysicalCash = null;
 			closingPersonName = '';
 			shiftNotes = '';
+			showClosingInlineExpense = false;
+			inlineExpAmount = 0;
+			inlineExpNotes = '';
 			resetDenomCalc();
 			if (typeof window !== 'undefined') {
 				localStorage.removeItem('aneka_pos_expenses');
@@ -3187,6 +3198,134 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 					</div>
 				</div>
 
+				<!-- Pengeluaran Kasir (Kas Keluar) Langsung di Modal Tutup Shift -->
+				<div class="border border-amber-200 rounded-xl overflow-hidden bg-white shadow-2xs">
+					<div class="p-3.5 bg-amber-50/50 flex flex-wrap items-center justify-between gap-2">
+						<div class="flex items-center gap-2.5 min-w-0">
+							<div class="p-1.5 bg-amber-100 text-amber-800 rounded-lg shrink-0">
+								<Wallet class="w-4 h-4" />
+							</div>
+							<div class="min-w-0">
+								<span class="text-[13px] font-bold text-slate-900 block leading-tight">
+									Pengeluaran Kasir ({cashOutEntries.length} catatan)
+								</span>
+								<span class="text-[11px] text-slate-500 block">
+									{totalExpenses > 0 ? `Total dipotong dari laci: -${formatCurrency(totalExpenses)}` : 'Belum ada pengeluaran kasir di shift ini'}
+								</span>
+							</div>
+						</div>
+						<button
+							type="button"
+							onclick={() => (showClosingInlineExpense = !showClosingInlineExpense)}
+							class="px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1 {showClosingInlineExpense
+								? 'bg-slate-200 text-slate-800 border-slate-300 hover:bg-slate-300'
+								: 'bg-amber-600 text-white border-amber-600 hover:bg-amber-700'}"
+						>
+							<Plus class="w-3.5 h-3.5" />
+							<span>{showClosingInlineExpense ? 'Tutup Form' : 'Catat Pengeluaran'}</span>
+						</button>
+					</div>
+
+					{#if showClosingInlineExpense}
+						<div class="p-3.5 border-t border-amber-200/70 bg-amber-50/20 space-y-2.5">
+							<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+								<div>
+									<label for="closing-inline-exp-cat" class="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Kategori Pengeluaran</label>
+									<select
+										id="closing-inline-exp-cat"
+										bind:value={inlineExpCategory}
+										class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 outline-none focus:border-amber-500"
+									>
+										{#each PETTY_CASH_CATEGORIES as cat}
+											<option value={cat}>{cat}</option>
+										{/each}
+									</select>
+								</div>
+								<div>
+									<label for="closing-inline-exp-amt" class="block text-[10px] font-bold text-slate-600 mb-1 uppercase">Nominal (Rp)</label>
+									<input
+										id="closing-inline-exp-amt"
+										type="number"
+										min="1"
+										step="100"
+										bind:value={inlineExpAmount}
+										placeholder="0"
+										class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-mono font-bold text-xs text-slate-900 outline-none focus:border-amber-500"
+									/>
+								</div>
+							</div>
+							<div class="flex flex-wrap gap-1.5">
+								{#each PETTY_CASH_QUICK_AMOUNTS as quickAmt}
+									<button
+										type="button"
+										onclick={() => (inlineExpAmount = quickAmt)}
+										class="px-2 py-0.5 rounded border text-[10px] font-mono font-bold cursor-pointer transition-colors {inlineExpAmount === quickAmt
+											? 'bg-amber-600 text-white border-amber-600'
+											: 'bg-white border-slate-200 text-slate-700 hover:bg-amber-50'}"
+									>
+										{formatCurrency(quickAmt)}
+									</button>
+								{/each}
+							</div>
+							<div class="flex flex-col sm:flex-row gap-2">
+								<input
+									type="text"
+									bind:value={inlineExpNotes}
+									placeholder="Keterangan singkat (mis. beli kresek 2 pack, parkir, galon)..."
+									class="flex-1 px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 outline-none focus:border-amber-500"
+								/>
+								<button
+									type="button"
+									disabled={isSubmittingExpense || !inlineExpAmount || inlineExpAmount <= 0}
+									onclick={async () => {
+										if (!inlineExpAmount || inlineExpAmount <= 0) return;
+										await handleAddExpense({
+											category: inlineExpCategory,
+											amount: inlineExpAmount,
+											notes: inlineExpNotes.trim() || inlineExpCategory,
+											cashier: trimmedClosingPersonName || undefined
+										});
+										inlineExpAmount = 0;
+										inlineExpNotes = '';
+									}}
+									class="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs shrink-0 cursor-pointer transition-colors"
+								>
+									Simpan (-{formatCurrency(inlineExpAmount || 0)})
+								</button>
+							</div>
+						</div>
+					{/if}
+
+					{#if cashOutEntries.length > 0}
+						<div class="divide-y divide-slate-100 border-t border-slate-100 max-h-40 overflow-y-auto">
+							{#each cashOutEntries as exp (exp.id)}
+								<div class="px-3.5 py-2 flex items-center justify-between gap-2 text-xs bg-white">
+									<div class="min-w-0">
+										<span class="font-bold text-slate-800">{exp.category}</span>
+										{#if exp.notes && exp.notes !== exp.category}
+											<span class="text-slate-500"> — {exp.notes}</span>
+										{/if}
+										<span class="block text-[10px] text-slate-400 font-mono">
+											{formatWibClock(exp.created_at)} WIB{exp.cashier ? ` • ${exp.cashier}` : ''}
+										</span>
+									</div>
+									<div class="flex items-center gap-2 shrink-0">
+										<span class="font-mono font-bold text-rose-600">-{formatCurrency(exp.amount)}</span>
+										<button
+											type="button"
+											onclick={() => handleDeleteExpense(exp.id)}
+											class="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+											title="Hapus pengeluaran"
+										>
+											<Trash2 class="w-3.5 h-3.5" />
+										</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
 				<!-- Kalkulator Hitung Pecahan (Opsional) -->
 				<div class="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
 					<button
@@ -3316,12 +3455,12 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				</div>
 			</div>
 
-			<!-- Input Ringkas: Nama Petugas (Selalu mulai kosong setiap ganti/tutup shift) -->
+			<!-- Input Ringkas: Nama Petugas yang Tutup Kasir (Selalu mulai kosong setiap ganti/tutup shift) -->
 			<div class="p-4 rounded-xl bg-white border-2 transition-colors shadow-2xs space-y-2 {trimmedClosingPersonName ? 'border-emerald-300' : 'border-amber-300'}">
 				<div class="flex items-center justify-between gap-2">
 					<label for="pos-closing-person-name" class="text-[11px] font-black tracking-wider text-slate-800 flex items-center gap-1.5 uppercase">
 						<User class="w-4 h-4 text-blue-600 shrink-0" />
-						<span>Nama Petugas (Ganti / Tutup Shift)</span>
+						<span>Nama Petugas yang Tutup Kasir / Ganti Shift</span>
 					</label>
 					{#if trimmedClosingPersonName}
 						<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">

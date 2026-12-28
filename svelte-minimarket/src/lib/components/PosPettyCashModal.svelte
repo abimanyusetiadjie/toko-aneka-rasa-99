@@ -14,7 +14,7 @@
 		totalExpenses: number;
 		isSubmitting?: boolean;
 		onClose: () => void;
-		onSubmit: (payload: { category: string; amount: number; notes: string }) => Promise<void> | void;
+		onSubmit: (payload: { category: string; amount: number; notes: string; cashier?: string }) => Promise<void> | void;
 		onDelete: (id: string) => Promise<void> | void;
 	}
 
@@ -33,6 +33,7 @@
 	let category = $state<string>(PETTY_CASH_CATEGORIES[0]);
 	let amount = $state<number>(0);
 	let notes = $state('');
+	let takenBy = $state('');
 
 	function formatCurrency(val: number): string {
 		return new Intl.NumberFormat('id-ID', {
@@ -58,11 +59,13 @@
 		await onSubmit({
 			category,
 			amount: cleanAmount,
-			notes: notes.trim() || category
+			notes: notes.trim() || category,
+			cashier: takenBy.trim() || undefined
 		});
 
 		amount = 0;
 		notes = '';
+		takenBy = '';
 	}
 </script>
 
@@ -177,17 +180,32 @@
 						{/each}
 					</div>
 
-					<div>
-						<label for="petty-notes" class="block text-[11px] font-bold text-slate-700 mb-1">
-							Catatan Singkat (Opsional)
-						</label>
-						<input
-							id="petty-notes"
-							type="text"
-							bind:value={notes}
-							placeholder="Contoh: Beli 2 pak kresek besar"
-							class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 outline-none focus:border-amber-500"
-						/>
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+						<div>
+							<label for="petty-notes" class="block text-[11px] font-bold text-slate-700 mb-1">
+								Catatan Singkat (Opsional)
+							</label>
+							<input
+								id="petty-notes"
+								type="text"
+								bind:value={notes}
+								placeholder="Contoh: Beli 2 pak kresek besar"
+								class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 outline-none focus:border-amber-500"
+							/>
+						</div>
+						<div>
+							<label for="petty-taken-by" class="block text-[11px] font-bold text-slate-700 mb-1">
+								Nama Petugas (Opsional)
+							</label>
+							<input
+								id="petty-taken-by"
+								type="text"
+								bind:value={takenBy}
+								autocomplete="off"
+								placeholder="Mis. Tetik, Nur, Revaldo..."
+								class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 outline-none focus:border-amber-500 placeholder:font-normal"
+							/>
+						</div>
 					</div>
 
 					<button
@@ -232,8 +250,10 @@
 												<span class="text-[10px] font-mono text-slate-400">{formatTime(entry.created_at)}</span>
 											{/if}
 										</div>
-										{#if entry.notes && entry.notes !== entry.category}
-											<p class="text-[11px] text-slate-500 mt-0.5 truncate">{entry.notes}</p>
+										{#if (entry.notes && entry.notes !== entry.category) || entry.cashier}
+											<p class="text-[11px] text-slate-500 mt-0.5 truncate">
+												{entry.notes && entry.notes !== entry.category ? entry.notes : ''}{entry.notes && entry.notes !== entry.category && entry.cashier ? ' • ' : ''}{entry.cashier ? `Oleh: ${entry.cashier}` : ''}
+											</p>
 										{/if}
 									</div>
 									<div class="flex items-center gap-2 shrink-0">

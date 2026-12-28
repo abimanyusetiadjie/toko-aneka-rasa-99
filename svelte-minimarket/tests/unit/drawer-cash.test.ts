@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
 	DEFAULT_SHIFT_STARTING_CASH,
+	buildShiftDetailSummary,
 	calculateShiftDepositBreakdown,
 	calculateShiftExpectedCash,
 	formatShiftLabel,
 	getShiftRowDepositAmount,
 	getWibDateKey,
+	normalizeShiftExpenseItems,
 	resolveNextShiftNumber,
 	summarizeShiftExpenses,
 	summarizeShiftHistory,
@@ -169,5 +171,80 @@ describe('Unit Tests: Ganti Shift, Reset Modal Rp 250.000 & Histori BI Dashboard
 		expect(ready.valid).toBe(true);
 		expect(ready.normalizedName).toBe('Tetik');
 		expect(ready.helperText).toBe('');
+	});
+
+	it('Normalizes itemized cashier expenses and builds complete Shift Detail summary for BI Dashboard', () => {
+		const rawJson = JSON.stringify([
+			{
+				id: 'exp-1',
+				movement_type: 'CASH_OUT',
+				category: 'Belanja Plastik / Kresek',
+				amount: 20000,
+				notes: 'Kresek besar 2 pack',
+				cashier: 'Tetik',
+				created_at: '2026-12-28T05:00:00.000Z'
+			},
+			{
+				id: 'exp-2',
+				movement_type: 'CASH_SWAP',
+				category: 'Tukar Pecahan',
+				amount: 200000,
+				notes: 'Ignored legacy swap',
+				cashier: 'Tetik',
+				created_at: '2026-12-28T05:10:00.000Z'
+			}
+		]);
+
+		const normalized = normalizeShiftExpenseItems(rawJson);
+		expect(normalized).toHaveLength(1);
+		expect(normalized[0].amount).toBe(20000);
+		expect(normalized[0].cashier).toBe('Tetik');
+
+		const detail = buildShiftDetailSummary({
+			shift: {
+				id: 'shift-22',
+				shift_number: 2,
+				shift_label: 'Shift 2',
+				close_type: 'HANDOVER',
+				cashier_name: 'Tetik',
+				starting_cash: 250000,
+				total_cash_sales: 600000,
+				total_transfer_sales: 150000,
+				total_qris_sales: 100000,
+				total_expenses: 20000,
+				expected_drawer_cash: 830000,
+				actual_physical_cash: 830000,
+				cash_difference: 0,
+				owner_deposit_amount: 580000,
+				next_starting_cash: 250000,
+				opened_at: '2026-12-28T02:00:00.000Z',
+				closed_at: '2026-12-28T08:00:00.000Z',
+				notes: 'Serah terima ke Nur'
+			},
+			expenses: normalized,
+			transactions: [
+				{
+					id: 'tx-10',
+					receipt_number: 'RCPT-SHIFT2-001',
+					created_at: '2026-12-28T04:00:00.000Z',
+					payment_method: 'DEBIT',
+					payment_reference: 'EDC BCA',
+					status: 'COMPLETED',
+					cashier_name: 'Tetik',
+					item_types_count: 2,
+					total_qty: 3,
+					total_amount: 150000
+				}
+			]
+		});
+
+		expect(detail.total_gross_sales).toBe(850000);
+		expect(detail.total_debit_sales).toBe(150000);
+		expect(detail.total_qris_sales).toBe(100000);
+		expect(detail.total_expenses).toBe(20000);
+		expect(detail.expenses).toHaveLength(1);
+		expect(detail.transactions).toHaveLength(1);
+		expect(detail.transactions[0].payment_method).toBe('DEBIT');
+		expect(detail.owner_deposit_amount).toBe(580000);
 	});
 });

@@ -6,7 +6,8 @@ import {
 	calculateShiftDepositBreakdown,
 	formatShiftLabel,
 	isShiftTodayWib,
-	normalizeShiftCloseType
+	normalizeShiftCloseType,
+	normalizeShiftExpenseItems
 } from '$lib/services/drawer-cash';
 
 export const GET: RequestHandler = async () => {
@@ -38,7 +39,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const totalCashSales = Number(body.total_cash_sales) || 0;
 	const totalQrisSales = Number(body.total_qris_sales) || 0;
 	const totalTransferSales = Number(body.total_transfer_sales) || 0;
-	const totalExpenses = Number(body.total_expenses) || 0;
+	const expensesDetail = normalizeShiftExpenseItems(body.expenses_detail);
+	const expensesDetailSum = expensesDetail.reduce((sum, e) => sum + e.amount, 0);
+	const totalExpenses =
+		Number(body.total_expenses) > 0 ? Number(body.total_expenses) : expensesDetailSum;
 	const expectedDrawerCash = Number(body.expected_drawer_cash) || 0;
 	const actualPhysicalCash =
 		body.actual_physical_cash !== null && body.actual_physical_cash !== undefined
@@ -76,6 +80,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		total_qris_sales: totalQrisSales,
 		total_transfer_sales: totalTransferSales,
 		total_expenses: totalExpenses,
+		expenses_detail: expensesDetail,
 		expected_drawer_cash: expectedDrawerCash,
 		actual_physical_cash: actualPhysicalCash,
 		cash_difference: cashDifference,

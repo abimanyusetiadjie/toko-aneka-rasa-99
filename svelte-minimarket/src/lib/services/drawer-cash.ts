@@ -309,3 +309,194 @@ export function validateShiftCloseInput(params: {
 		helperText: ''
 	};
 }
+
+export interface ShiftExpenseItem {
+	id: string;
+	category: string;
+	amount: number;
+	notes: string;
+	cashier: string;
+	created_at: string;
+}
+
+export interface ShiftDetailTransaction {
+	id: string;
+	receipt_number: string;
+	created_at: string;
+	payment_method: string;
+	payment_reference: string;
+	status: string;
+	cashier_name: string;
+	item_types_count: number;
+	total_qty: number;
+	total_amount: number;
+}
+
+export interface ShiftDetailResponse {
+	id: string;
+	shift_number: number;
+	shift_label: string;
+	close_type: ShiftCloseType;
+	status: string;
+	cashier_name: string;
+	opened_at: string;
+	closed_at: string;
+	notes: string;
+	starting_cash: number;
+	total_cash_sales: number;
+	total_debit_sales: number;
+	total_qris_sales: number;
+	total_non_cash_sales: number;
+	total_gross_sales: number;
+	total_expenses: number;
+	expected_drawer_cash: number;
+	actual_physical_cash: number | null;
+	cash_difference: number | null;
+	owner_deposit_amount: number;
+	next_starting_cash: number;
+	transactions_count: number;
+	expenses: ShiftExpenseItem[];
+	transactions: ShiftDetailTransaction[];
+}
+
+/**
+ * Menormalkan daftar pengeluaran kasir (Kas Keluar) agar aman disimpan ke JSONB maupun ditampilkan di Detail Shift.
+ */
+export function normalizeShiftExpenseItems(raw: unknown): ShiftExpenseItem[] {
+	let list: any[] = [];
+	if (Array.isArray(raw)) {
+		list = raw;
+	} else if (typeof raw === 'string' && raw.trim()) {
+		try {
+			const parsed = JSON.parse(raw);
+			if (Array.isArray(parsed)) list = parsed;
+		} catch {
+			list = [];
+		}
+	}
+
+	const cleaned: ShiftExpenseItem[] = [];
+	for (let i = 0; i < list.length; i++) {
+		const item = list[i];
+		if (!item || typeof item !== 'object') continue;
+		const type = normalizeDrawerMovementType(item.movement_type);
+		if (type !== 'CASH_OUT') continue;
+		const amount = Math.round(Number(item.amount) || 0);
+		if (amount <= 0) continue;
+		const category = String(item.category || 'Kebutuhan Toko Lainnya').trim() || 'Kebutuhan Toko Lainnya';
+		cleaned.push({
+			id: String(item.id || `exp-${i + 1}`),
+			category,
+			amount,
+			notes: String(item.notes || category).trim() || category,
+			cashier: String(item.cashier || 'Kasir').trim() || 'Kasir',
+			created_at:
+				item.created_at instanceof Date
+					? item.created_at.toISOString()
+					: String(item.created_at || new Date().toISOString())
+		});
+	}
+	return cleaned;
+}
+
+/**
+ * Menyusun payload Detail Shift lengkap untuk modal audit BI Dashboard (konsisten antara DB & fallback).
+ */
+export function buildShiftDetailSummary(params: {
+	shift: any;
+	expenses?: unknown;
+	transactions?: any[];
+}): ShiftDetailResponse {
+	const s = params.shift || {};
+	const shiftNumber = Math.max(1, Math.round(Number(s.shift_number) || 1));
+	const closeType = normalizeShiftCloseType(s.close_type);
+	const expenses = normalizeShiftExpenseItems(params.expenses ?? s.expenses_detail);
+	const expensesSum = expenses.reduce((sum, e) => sum + e.amount, 0);
+
+	const startingCash = Math.round(Number(s.starting_cash) || 0);
+	const totalCashSales = Math.round(Number(s.total_cash_sales) || 0);
+	const totalQrisSales = Math.round(Number(s.total_qris_sales) || 0);
+	const totalDebitSales = Math.round(Number(s.total_transfer_sales) || 0);
+	const totalNonCashSales = totalQrisSales + totalDebitSales;
+	const totalGrossSales = totalCashSales + totalNonCashSales;
+	const recordedExpenses = Math.round(Number(s.total_expenses) || 0);
+	const totalExpenses = recordedExpenses > 0 ? recordedExpenses : expensesSum;
+
+	const expectedDrawerCash =
+		s.expected_drawer_cash !== null && s.expected_drawer_cash !== undefined
+			? Math.round(Number(s.expected_drawer_cash) || 0)
+			: calculateShiftExpectedCash({
+					startingCash,
+					totalCashSales,
+					totalExpenses
+				});
+
+	const actualPhysicalCash =
+		s.actual_physical_cash !== null && s.actual_physical_cash !== undefined
+			? Math.round(Number(s.actual_physical_cash))
+			: null;
+
+	const cashDifference =
+		s.cash_difference !== null && s.cash_difference !== undefined
+			? Math.round(Number(s.cash_difference))
+			: actualPhysicalCash !== null
+				? actualPhysicalCash - expectedDrawerCash
+				: null;
+
+	const ownerDepositAmount = getShiftRowDepositAmount(s);
+	const nextStartingCash =
+		closeType === 'HANDOVER'
+			? Math.max(0, Math.round(Number(s.next_starting_cash ?? DEFAULT_SHIFT_STARTING_CASH)))
+			: 0;
+
+	const transactions: ShiftDetailTransaction[] = (params.transactions || []).map((tx: any, idx: number) => ({
+		id: String(tx.id || `tx-${idx + 1}`),
+		receipt_number: String(tx.receipt_number || '-'),
+		created_at:
+			tx.created_at instanceof Date ? tx.created_at.toISOString() : String(tx.created_at || ''),
+		payment_method:
+			Number(tx.payment_count || 0) > 1
+				? 'SPLIT'
+				: String(tx.payment_method || 'CASH').toUpperCase(),
+		payment_reference: String(tx.payment_ref_summary || tx.payment_reference || '').trim(),
+		status: String(tx.status || 'COMPLETED').toUpperCase(),
+		cashier_name: String(tx.cashier_name || 'Kasir'),
+		item_types_count: Math.max(0, Math.round(Number(tx.item_types_count) || 0)),
+		total_qty: Math.max(0, Math.round(Number(tx.total_qty) || 0)),
+		total_amount: Math.round(Number(tx.total_amount) || 0)
+	}));
+
+	const txCount = Math.max(
+		Math.round(Number(s.transactions_count) || 0),
+		transactions.filter((t) => t.status !== 'VOID').length
+	);
+
+	return {
+		id: String(s.id || ''),
+		shift_number: shiftNumber,
+		shift_label: String(s.shift_label || formatShiftLabel(shiftNumber)).trim() || formatShiftLabel(shiftNumber),
+		close_type: closeType,
+		status: String(s.status || 'CLOSED').toUpperCase(),
+		cashier_name: String(s.cashier_name || 'Kasir').trim() || 'Kasir',
+		opened_at:
+			s.opened_at instanceof Date ? s.opened_at.toISOString() : String(s.opened_at || new Date().toISOString()),
+		closed_at:
+			s.closed_at instanceof Date ? s.closed_at.toISOString() : String(s.closed_at || new Date().toISOString()),
+		notes: String(s.notes || '').trim(),
+		starting_cash: startingCash,
+		total_cash_sales: totalCashSales,
+		total_debit_sales: totalDebitSales,
+		total_qris_sales: totalQrisSales,
+		total_non_cash_sales: totalNonCashSales,
+		total_gross_sales: totalGrossSales,
+		total_expenses: totalExpenses,
+		expected_drawer_cash: expectedDrawerCash,
+		actual_physical_cash: actualPhysicalCash,
+		cash_difference: cashDifference,
+		owner_deposit_amount: ownerDepositAmount,
+		next_starting_cash: nextStartingCash,
+		transactions_count: txCount,
+		expenses,
+		transactions
+	};
+}

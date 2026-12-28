@@ -31,6 +31,11 @@ import {
 	type ShipmentLabelItem,
 	type ShippingProfile
 } from '../services/shipping-label';
+import {
+	buildShiftDetailSummary,
+	normalizeShiftExpenseItems,
+	type ShiftDetailResponse
+} from '../services/drawer-cash';
 
 let dbInitPromise: Promise<void> | null = null;
 
@@ -1366,6 +1371,9 @@ export async function ensurePosTablesExist() {
 				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS transactions_count INT NOT NULL DEFAULT 0;
 				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS owner_deposit_amount NUMERIC NOT NULL DEFAULT 0;
 				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS next_starting_cash NUMERIC NOT NULL DEFAULT 250000;
+				ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS expenses_detail JSONB NOT NULL DEFAULT '[]'::jsonb;
+				CREATE INDEX IF NOT EXISTS idx_pos_shifts_closed_at ON pos_shifts(closed_at DESC);
+				CREATE INDEX IF NOT EXISTS idx_pos_expenses_created_at ON pos_expenses(created_at DESC);
 			`);
 			posTablesInitialized = true;
 		} finally {
@@ -1482,6 +1490,11 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 			? Math.max(0, Math.round(physicalOrExpected - nextStartingCash))
 			: Math.max(0, Math.round(physicalOrExpected));
 
+	const normalizedExpenses = normalizeShiftExpenseItems(shiftData.expenses_detail);
+	const expensesSum = normalizedExpenses.reduce((s, e) => s + e.amount, 0);
+	const totalExpenses =
+		Number(shiftData.total_expenses) > 0 ? Number(shiftData.total_expenses) : expensesSum;
+
 	const record = {
 		id: shiftData.id || `shift-${Date.now()}`,
 		shift_number: shiftNumber,
@@ -1496,7 +1509,9 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 		total_cash_sales: Number(shiftData.total_cash_sales) || 0,
 		total_qris_sales: Number(shiftData.total_qris_sales) || 0,
 		total_transfer_sales: Number(shiftData.total_transfer_sales) || 0,
-		total_expenses: Number(shiftData.total_expenses) || 0,
+		total_expenses: totalExpenses,
+		expenses_detail: normalizedExpenses,
+		expenses_count: normalizedExpenses.length,
 		expected_drawer_cash: Number(shiftData.expected_drawer_cash) || 0,
 		actual_physical_cash: shiftData.actual_physical_cash ?? null,
 		cash_difference: shiftData.cash_difference ?? null,
@@ -1521,8 +1536,8 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 					total_cash_sales, total_qris_sales, total_transfer_sales, total_expenses,
 					expected_drawer_cash, actual_physical_cash, cash_difference,
 					owner_deposit_amount, next_starting_cash,
-					status, notes, opened_at, closed_at
-				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+					status, notes, opened_at, closed_at, expenses_detail
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24::jsonb)
 			`, [
 				record.id,
 				record.shift_number,
@@ -1546,7 +1561,8 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 				record.status,
 				record.notes,
 				record.opened_at,
-				record.closed_at
+				record.closed_at,
+				JSON.stringify(record.expenses_detail)
 			]);
 		} finally {
 			client.release();
@@ -1564,7 +1580,20 @@ export async function getDbRecentShifts(): Promise<any[]> {
 		try {
 			const res = await client.query(`
 				SELECT
-					*,
+					id,
+					cashier_name,
+					starting_cash,
+					total_cash_sales,
+					total_qris_sales,
+					total_transfer_sales,
+					total_expenses,
+					expected_drawer_cash,
+					actual_physical_cash,
+					cash_difference,
+					status,
+					notes,
+					opened_at,
+					closed_at,
 					COALESCE(shift_number, 1) AS shift_number,
 					COALESCE(NULLIF(shift_label, ''), 'Shift ' || COALESCE(shift_number, 1)::text) AS shift_label,
 					COALESCE(close_type, 'END_OF_DAY') AS close_type,
@@ -1573,7 +1602,12 @@ export async function getDbRecentShifts(): Promise<any[]> {
 					COALESCE(total_cash_swap, 0) AS total_cash_swap,
 					COALESCE(cash_swap_count, 0) AS cash_swap_count,
 					COALESCE(owner_deposit_amount, COALESCE(actual_physical_cash, expected_drawer_cash, 0)) AS owner_deposit_amount,
-					COALESCE(next_starting_cash, 250000) AS next_starting_cash
+					COALESCE(next_starting_cash, 250000) AS next_starting_cash,
+					CASE
+						WHEN expenses_detail IS NOT NULL AND jsonb_typeof(expenses_detail) = 'array'
+						THEN jsonb_array_length(expenses_detail)::int
+						ELSE 0
+					END AS expenses_count
 				FROM pos_shifts
 				ORDER BY closed_at DESC
 				LIMIT 50
@@ -1584,6 +1618,157 @@ export async function getDbRecentShifts(): Promise<any[]> {
 		}
 	} catch {
 		return [...memoryClosedShifts];
+	}
+}
+
+/**
+ * Ambil detail lengkap 1 shift secara lazy-load (dipanggil hanya saat Owner klik "Lihat Detail").
+ * Menghindari query berat pada halaman utama BI Dashboard.
+ */
+export async function getDbShiftDetailById(shiftId: string): Promise<ShiftDetailResponse | null> {
+	const cleanId = String(shiftId || '').trim();
+	if (!cleanId) return null;
+
+	await ensurePosTablesExist();
+
+	try {
+		const client = await pool.connect();
+		try {
+			const shiftRes = await client.query(
+				`SELECT
+					id,
+					cashier_name,
+					starting_cash,
+					total_cash_sales,
+					total_qris_sales,
+					total_transfer_sales,
+					total_expenses,
+					expected_drawer_cash,
+					actual_physical_cash,
+					cash_difference,
+					status,
+					notes,
+					opened_at,
+					closed_at,
+					expenses_detail,
+					COALESCE(shift_number, 1) AS shift_number,
+					COALESCE(NULLIF(shift_label, ''), 'Shift ' || COALESCE(shift_number, 1)::text) AS shift_label,
+					COALESCE(close_type, 'END_OF_DAY') AS close_type,
+					COALESCE(transactions_count, 0) AS transactions_count,
+					COALESCE(owner_deposit_amount, COALESCE(actual_physical_cash, expected_drawer_cash, 0)) AS owner_deposit_amount,
+					COALESCE(next_starting_cash, 250000) AS next_starting_cash
+				FROM pos_shifts
+				WHERE id = $1
+				LIMIT 1`,
+				[cleanId]
+			);
+
+			if (shiftRes.rows.length === 0) return null;
+			const shiftRow = shiftRes.rows[0];
+			const storedExpenses = normalizeShiftExpenseItems(shiftRow.expenses_detail);
+
+			// Jalankan query transaksi shift (& fallback pos_expenses untuk shift lama) secara paralel
+			const [fallbackExpRes, txRes] = await Promise.all([
+				storedExpenses.length === 0
+					? client
+							.query(
+								`SELECT id, COALESCE(movement_type, 'CASH_OUT') AS movement_type, category, amount, notes, cashier, created_at
+								FROM pos_expenses
+								WHERE COALESCE(movement_type, 'CASH_OUT') = 'CASH_OUT'
+								  AND created_at >= ($1::timestamptz - interval '1 minute')
+								  AND created_at <= ($2::timestamptz + interval '1 minute')
+								ORDER BY created_at ASC
+								LIMIT 100`,
+								[shiftRow.opened_at, shiftRow.closed_at]
+							)
+							.catch(() => ({ rows: [] }))
+					: Promise.resolve({ rows: [] }),
+				client
+					.query(
+						`SELECT
+							t.id,
+							t.receipt_number,
+							t.created_at,
+							COALESCE(t.status, 'COMPLETED') AS status,
+							COALESCE(t.payment_method, 'CASH') AS payment_method,
+							COALESCE(t.payment_reference, '') AS payment_reference,
+							COALESCE(t.total_amount, 0)::float AS total_amount,
+							COALESCE(u.full_name, u.username, 'Kasir') AS cashier_name,
+							COUNT(td.id)::int AS item_types_count,
+							COALESCE(SUM(td.qty), 0)::int AS total_qty,
+							(
+								SELECT STRING_AGG(DISTINCT NULLIF(TRIM(tp.payment_reference), ''), ', ')
+								FROM transaction_payments tp
+								WHERE tp.transaction_id = t.id
+							) AS payment_ref_summary,
+							(
+								SELECT COUNT(*)::int
+								FROM transaction_payments tp
+								WHERE tp.transaction_id = t.id
+							) AS payment_count
+						FROM transactions t
+						LEFT JOIN users u ON t.user_id = u.id
+						LEFT JOIN transaction_details td ON td.transaction_id = t.id
+						WHERE t.status IN ('COMPLETED', 'VOID')
+						  AND (t.channel = 'POS' OR t.channel IS NULL)
+						  AND t.created_at >= $1::timestamptz
+						  AND t.created_at <= $2::timestamptz
+						GROUP BY t.id, u.full_name, u.username
+						ORDER BY t.created_at DESC
+						LIMIT 200`,
+						[shiftRow.opened_at, shiftRow.closed_at]
+					)
+					.catch(() => ({ rows: [] }))
+			]);
+
+			const expenses = storedExpenses.length > 0 ? storedExpenses : fallbackExpRes.rows || [];
+			return buildShiftDetailSummary({
+				shift: shiftRow,
+				expenses,
+				transactions: txRes.rows || []
+			});
+		} finally {
+			client.release();
+		}
+	} catch {
+		// Fallback in-memory khusus dev lokal saat PostgreSQL offline
+		const memShift = memoryClosedShifts.find((s) => String(s.id) === cleanId);
+		if (!memShift) return null;
+		const openedMs = new Date(memShift.opened_at).getTime();
+		const closedMs = new Date(memShift.closed_at).getTime();
+		const stored = normalizeShiftExpenseItems(memShift.expenses_detail);
+		const fallbackExp =
+			stored.length > 0
+				? stored
+				: memoryExpenses.filter((e) => {
+						const t = new Date(e.created_at).getTime();
+						return !isNaN(t) && t >= openedMs - 60_000 && t <= closedMs + 60_000;
+					});
+		const offlineTxs = getOfflineDashboardTransactions()
+			.filter((t) => {
+				if (t.channel === 'SHOPEE') return false;
+				const ms = new Date(t.created_at).getTime();
+				return !isNaN(ms) && ms >= openedMs && ms <= closedMs;
+			})
+			.map((t) => ({
+				id: t.id,
+				receipt_number: t.receipt_number,
+				created_at: t.created_at,
+				status: t.status,
+				payment_method: t.payment_method,
+				payment_reference: t.payment_reference || '',
+				total_amount: t.total_amount,
+				cashier_name: t.cashier_name,
+				item_types_count: (t.items || []).length,
+				total_qty: (t.items || []).reduce((sum: number, i: any) => sum + Number(i.qty || 0), 0),
+				payment_count: (t.payments || []).length || 1
+			}));
+
+		return buildShiftDetailSummary({
+			shift: memShift,
+			expenses: fallbackExp,
+			transactions: offlineTxs
+		});
 	}
 }
 
