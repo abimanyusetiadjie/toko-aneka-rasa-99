@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onDestroy, getContext } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import {
 		History,
@@ -21,11 +21,18 @@
 	let { data } = $props();
 
 	let searchQuery = $state(data.searchQuery || '');
-	let sseSource = $state<EventSource | null>(null);
-	let isConnected = $state(false);
+	const adminRealtime = getContext<
+		| {
+				connected: boolean;
+				lastEvent: { type: string; message: string; seq: number } | null;
+		  }
+		| undefined
+	>('adminRealtime');
+	let isConnected = $derived(adminRealtime?.connected ?? false);
 	let isRefreshing = $state(false);
 	let lastEventMessage = $state<string | null>(null);
 	let toastTimer: any = null;
+	let lastHandledEventSeq = 0;
 
 	function formatCurrency(val: number): string {
 		return new Intl.NumberFormat('id-ID', {
@@ -78,46 +85,16 @@
 		}, 4000);
 	}
 
-	onMount(() => {
-		if (typeof window !== 'undefined' && 'EventSource' in window) {
-			try {
-				sseSource = new EventSource('/api/realtime/events');
-
-				sseSource.onopen = () => {
-					isConnected = true;
-				};
-
-				sseSource.addEventListener('TRANSACTION_COMPLETED', async (e: MessageEvent) => {
-					try {
-						const evt = JSON.parse(e.data || '{}');
-						showLiveAlert(evt.message || `Transaksi Kasir Baru: ${evt.receiptNumber || ''}`);
-						await refreshData(true);
-					} catch {
-						await refreshData(true);
-					}
-				});
-
-				sseSource.addEventListener('STOCK_CHANGED', async (e: MessageEvent) => {
-					try {
-						const evt = JSON.parse(e.data || '{}');
-						showLiveAlert(evt.message || 'Perubahan stok baru terdeteksi');
-						await refreshData(true);
-					} catch {
-						await refreshData(true);
-					}
-				});
-
-				sseSource.onerror = () => {
-					isConnected = false;
-				};
-			} catch (err) {
-				console.warn('[Mutasi SSE Connection Error]', err);
-			}
+	// Gunakan koneksi SSE tunggal milik /admin/+layout.svelte agar tidak membuka socket ganda
+	$effect(() => {
+		const evt = adminRealtime?.lastEvent;
+		if (evt && evt.seq > lastHandledEventSeq) {
+			lastHandledEventSeq = evt.seq;
+			showLiveAlert(evt.message || 'Perubahan stok baru terdeteksi');
 		}
 	});
 
 	onDestroy(() => {
-		if (sseSource) sseSource.close();
 		if (toastTimer) clearTimeout(toastTimer);
 	});
 </script>

@@ -1,5 +1,6 @@
 import type { PageServerLoad, Actions } from './$types';
 import { query } from '$lib/server/db';
+import { invalidatePosCatalogCache } from '$lib/server/pos-catalog-cache';
 import { getCategoryPrefix, build6DigitBarcode } from '$lib/server/barcode-cluster';
 
 export const load: PageServerLoad = async () => {
@@ -123,6 +124,8 @@ export const actions: Actions = {
 				}
 				count++;
 			}
+
+			invalidatePosCatalogCache();
 
 			return {
 				success: true,

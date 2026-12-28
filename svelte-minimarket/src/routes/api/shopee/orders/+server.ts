@@ -13,6 +13,8 @@ import type { ShopeeOrder } from '$lib/types';
 export const GET: RequestHandler = async ({ url }) => {
 	const status = url.searchParams.get('status')?.trim();
 	const q = url.searchParams.get('q')?.trim();
+	const rawLimit = Number.parseInt(url.searchParams.get('limit') || '100', 10);
+	const rowLimit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 100;
 
 	let sql = `
 		SELECT 
@@ -39,7 +41,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		sql += ` WHERE ${conditions.join(' AND ')}`;
 	}
 
-	sql += ` ORDER BY shopee_created_at DESC LIMIT 100`;
+	sql += ` ORDER BY shopee_created_at DESC LIMIT ${rowLimit}`;
 
 	try {
 		const orders = await query<ShopeeOrder>(sql, params);
@@ -53,7 +55,7 @@ export const GET: RequestHandler = async ({ url }) => {
 			const lower = q.toLowerCase();
 			fallback = fallback.filter(o => o.order_sn.toLowerCase().includes(lower) || o.buyer_username.toLowerCase().includes(lower));
 		}
-		return json({ success: true, orders: fallback });
+		return json({ success: true, orders: fallback.slice(0, rowLimit) });
 	}
 };
 

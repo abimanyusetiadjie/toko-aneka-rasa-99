@@ -52,6 +52,19 @@
 	} from '$lib/stores/local-catalog.svelte';
 	import { BarcodeScannerListener } from '$lib/scanner/usb-hid';
 	import { calculatePointDiscount } from '$lib/services/points';
+	import {
+		POS_CATALOG_INITIAL_VISIBLE,
+		POS_CATALOG_LOAD_STEP,
+		POS_CATALOG_STALE_MS,
+		applyStockPatchesToCatalog,
+		deductCatalogStockInMemory,
+		filterQuickCatalogProducts,
+		readCatalogSnapshot,
+		shouldBackgroundRefreshCatalog,
+		sliceVisibleCatalogProducts,
+		writeCatalogSnapshot,
+		type QuickCatalogProduct
+	} from '$lib/services/pos-catalog-state';
 	import type { Product, ProductUnit } from '$lib/types';
 	import {
 		ShoppingCart,
@@ -935,38 +948,98 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	}
 
 
-	// Quick Pick Catalog State (Simulasi Tanpa Scanner Fisik / Demo)
+	// Quick Pick Catalog State (Instan dari Memori + Sinkronisasi Latar Belakang)
 	let showCatalogModal = $state(false);
 	let catalogSearch = $state('');
-	let catalogProducts = $state<any[]>([]);
+	let catalogSearchInput = $state<HTMLInputElement | null>(null);
+	let catalogProducts = $state<QuickCatalogProduct[]>([]);
 	let isLoadingCatalog = $state(false);
+	let isRefreshingCatalog = $state(false);
+	let catalogLastFetchedAt = $state(0);
+	let catalogDirty = $state(false);
+	let catalogVisibleLimit = $state(POS_CATALOG_INITIAL_VISIBLE);
+	let catalogFetchInflight: Promise<void> | null = null;
+	let catalogSseRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 	let posSseSource: EventSource | null = null;
+	let isPosSseConnected = $state(false);
 
-	async function fetchCatalog() {
-		isLoadingCatalog = true;
+	function persistCatalogSnapshot(items: QuickCatalogProduct[], updatedAt = Date.now()) {
+		if (typeof window === 'undefined') return;
+		writeCatalogSnapshot(items, window.sessionStorage, updatedAt);
+	}
+
+	async function fetchCatalog(options?: { silent?: boolean; force?: boolean }) {
+		const silent = options?.silent ?? catalogProducts.length > 0;
+		const force = options?.force ?? false;
+
+		if (catalogFetchInflight && !force) {
+			return catalogFetchInflight;
+		}
+
+		if (!silent && catalogProducts.length === 0) {
+			isLoadingCatalog = true;
+		}
+		isRefreshingCatalog = true;
+
+		const run = (async () => {
+			try {
+				const url = force ? '/api/pos/products?fresh=1' : '/api/pos/products';
+				const res = await fetch(url, { cache: 'no-store' });
+				if (!res.ok) return;
+				const data = await res.json();
+				if (Array.isArray(data.products)) {
+					catalogProducts = data.products;
+					catalogLastFetchedAt = Date.now();
+					catalogDirty = false;
+					persistCatalogSnapshot(data.products, catalogLastFetchedAt);
+				}
+			} catch (e) {
+				console.error(e);
+			} finally {
+				isLoadingCatalog = false;
+				isRefreshingCatalog = false;
+			}
+		})();
+
+		catalogFetchInflight = run;
 		try {
-			const res = await fetch('/api/pos/products', { cache: 'no-store' });
-			const data = await res.json();
-			catalogProducts = data.products || [];
-		} catch (e) {
-			console.error(e);
+			await run;
 		} finally {
-			isLoadingCatalog = false;
+			if (catalogFetchInflight === run) {
+				catalogFetchInflight = null;
+			}
 		}
 	}
 
-	async function openCatalog() {
-		catalogSearch = '';
-		showCatalogModal = true;
-		await fetchCatalog();
+	function scheduleSilentCatalogRefresh(delayMs = 450) {
+		if (catalogSseRefreshTimer) clearTimeout(catalogSseRefreshTimer);
+		catalogSseRefreshTimer = setTimeout(() => {
+			catalogSseRefreshTimer = null;
+			void fetchCatalog({ silent: true });
+		}, delayMs);
 	}
 
-	let filteredCatalog = $derived(
-		catalogProducts.filter((p) =>
-			p.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-			(p.barcode && p.barcode.toLowerCase().includes(catalogSearch.toLowerCase())) ||
-			(p.category_name && p.category_name.toLowerCase().includes(catalogSearch.toLowerCase()))
-		)
+	function openCatalog() {
+		catalogSearch = '';
+		catalogVisibleLimit = POS_CATALOG_INITIAL_VISIBLE;
+		showCatalogModal = true;
+		tick().then(() => catalogSearchInput?.focus());
+
+		if (
+			shouldBackgroundRefreshCatalog({
+				productCount: catalogProducts.length,
+				lastFetchedAt: catalogLastFetchedAt,
+				dirty: catalogDirty,
+				staleMs: POS_CATALOG_STALE_MS
+			})
+		) {
+			void fetchCatalog({ silent: catalogProducts.length > 0 });
+		}
+	}
+
+	let filteredCatalog = $derived(filterQuickCatalogProducts(catalogProducts, catalogSearch));
+	let visibleCatalogState = $derived(
+		sliceVisibleCatalogProducts(filteredCatalog, catalogSearch, catalogVisibleLimit)
 	);
 
 	function pickCatalogItem(item: any) {
@@ -1508,10 +1581,10 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				enqueueOfflineTransaction(payload, offlineReceipt);
 
 				// Kurangi stok di katalog lokal & siarkan event ke tab lain
-				deductLocalStock(
-					$cart.map((i) => ({ productId: i.id, baseQty: i.qty })),
-					offlineReceipt
-				);
+				const soldOfflineItems = $cart.map((i) => ({ productId: i.id, baseQty: i.qty }));
+				deductLocalStock(soldOfflineItems, offlineReceipt);
+				catalogProducts = deductCatalogStockInMemory(catalogProducts, soldOfflineItems);
+				persistCatalogSnapshot(catalogProducts, catalogLastFetchedAt || Date.now());
 
 				const offlineSnapshot = buildReceiptSnapshot(offlineReceipt);
 				localSessionReceipts = [offlineSnapshot, ...localSessionReceipts];
@@ -1572,10 +1645,10 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			$lastReceiptNumber = data.receipt_number;
 
 			// Kurangi stok di katalog lokal kasir & broadcast ke tab admin
-			deductLocalStock(
-				$cart.map((i) => ({ productId: i.id, baseQty: i.qty })),
-				data.receipt_number
-			);
+			const soldOnlineItems = $cart.map((i) => ({ productId: i.id, baseQty: i.qty }));
+			deductLocalStock(soldOnlineItems, data.receipt_number);
+			catalogProducts = deductCatalogStockInMemory(catalogProducts, soldOnlineItems);
+			persistCatalogSnapshot(catalogProducts, catalogLastFetchedAt || Date.now());
 
 			// Siapkan snapshot struk lengkap SEBELUM resetCart agar metode/pembayaran tetap akurat
 			const receiptSnapshot = buildReceiptSnapshot(data.receipt_number);
@@ -1652,6 +1725,14 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			if (e.key === 'Escape') {
 				e.preventDefault();
 				showTodayReceiptsModal = false;
+			}
+			return;
+		}
+		if (showCatalogModal) {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				showCatalogModal = false;
+				barcodeInput?.focus();
 			}
 			return;
 		}
@@ -1802,8 +1883,15 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				})
 				.catch(() => {});
 
-			// Sinkronkan seluruh katalog produk dari database VPS
-			fetchCatalog();
+			// Hydrate instan katalog dari sessionStorage (jika tersedia) agar F7 langsung terbuka 0ms
+			const cachedSnap = readCatalogSnapshot(window.sessionStorage);
+			if (cachedSnap && cachedSnap.products.length > 0) {
+				catalogProducts = cachedSnap.products;
+				catalogLastFetchedAt = cachedSnap.updatedAt;
+			}
+
+			// Sinkronkan seluruh katalog produk dari database VPS di latar belakang
+			void fetchCatalog({ silent: catalogProducts.length > 0 });
 		}
 
 		// Bersihkan keranjang otomatis jika ada sisa data dummy / non-UUID dari sesi lama
@@ -1826,29 +1914,35 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		if (typeof window !== 'undefined' && 'EventSource' in window) {
 			try {
 				posSseSource = new EventSource('/api/realtime/events');
+				posSseSource.onopen = () => {
+					isPosSseConnected = true;
+				};
+				posSseSource.onerror = () => {
+					isPosSseConnected = false;
+				};
 				posSseSource.addEventListener('STOCK_CHANGED', (event: MessageEvent) => {
-					fetchCatalog();
 					try {
-						const payload = JSON.parse(event.data);
-						if (payload?.items) {
+						const payload = JSON.parse(event.data || '{}');
+						if (Array.isArray(payload?.items) && payload.items.length > 0) {
 							updateLocalStockBalance(payload.items);
-							// Perbarui stok dan harga di katalog cepat seketika tanpa jeda
-							let hasCatalogChange = false;
-							for (const changed of payload.items) {
-								const found = catalogProducts.find((p) => p.id === changed.productId);
-								if (found) {
-									if (typeof changed.newBalance === 'number') found.stock = changed.newBalance;
-									if (typeof changed.price === 'number') found.price = changed.price;
-									if (changed.barcode) found.barcode = changed.barcode;
-									if (changed.name) found.name = changed.name;
-									hasCatalogChange = true;
-								}
+							// Perbarui stok dan harga di katalog cepat seketika di RAM tanpa memunculkan loading
+							const patchResult = applyStockPatchesToCatalog(catalogProducts, payload.items);
+							if (patchResult.changed) {
+								catalogProducts = patchResult.products;
+								persistCatalogSnapshot(catalogProducts, catalogLastFetchedAt || Date.now());
 							}
-							if (hasCatalogChange) {
-								catalogProducts = [...catalogProducts];
+							if (patchResult.hasUnknownProduct || catalogProducts.length === 0) {
+								catalogDirty = true;
+								scheduleSilentCatalogRefresh(450);
 							}
+						} else {
+							catalogDirty = true;
+							scheduleSilentCatalogRefresh(450);
 						}
-					} catch {}
+					} catch {
+						catalogDirty = true;
+						scheduleSilentCatalogRefresh(450);
+					}
 				});
 
 				// Transaksi Berhasil dari SSE (Terminal lain atau background sync)
@@ -1884,11 +1978,12 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			} catch {}
 		}
 
-		// Fallback Poller untuk mendeteksi pesanan Shopee baru (jika koneksi SSE sempat drop)
+		// Fallback Poller ringan untuk mendeteksi pesanan Shopee baru (hemat bandwidth: limit=1, skip saat tab tidak aktif)
 		let lastKnownShopeeSn = '';
 		shopeePollingInterval = setInterval(async () => {
+			if (typeof document !== 'undefined' && document.hidden) return;
 			try {
-				const res = await fetch('/api/shopee/orders?status=READY_TO_SHIP');
+				const res = await fetch('/api/shopee/orders?status=READY_TO_SHIP&limit=1');
 				if (!res.ok) return;
 				const data = await res.json();
 				if (data.success && data.orders && data.orders.length > 0) {
@@ -1897,7 +1992,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 						addAppNotification({
 							type: 'SHOPEE',
 							title: '🛒 Pesanan Shopee Masuk!',
-							message: `Pesanan #${latest.order_sn} (${latest.buyer_username}) • ${latest.shipping_carrier || 'SPX'}`,
+							message: `Pesanan #${latest.order_sn} (${latest.buyer_username}) • ${latest.shippingCarrier || latest.shipping_carrier || 'SPX'}`,
 							orderSn: latest.order_sn,
 							buyerUsername: latest.buyer_username,
 							shippingCarrier: latest.shipping_carrier,
@@ -1907,7 +2002,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 					lastKnownShopeeSn = latest.order_sn;
 				}
 			} catch {}
-		}, 15000);
+		}, isPosSseConnected ? 45000 : 30000);
 
 		return () => {
 			window.removeEventListener('afterprint', handleAfterPrint);
@@ -1919,6 +2014,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		stopCameraScan();
 		if (posSseSource) posSseSource.close();
 		if (shopeePollingInterval) clearInterval(shopeePollingInterval);
+		if (catalogSseRefreshTimer) clearTimeout(catalogSseRefreshTimer);
 	});
 </script>
 
@@ -2444,7 +2540,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 					<button
 						onclick={() => {
 							resetCart();
-							fetchCatalog();
+							void fetchCatalog({ silent: false, force: true });
 							showErrorModal = false;
 							barcodeInput?.focus();
 						}}
@@ -2733,21 +2829,27 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 {#if showCatalogModal}
 	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
 		<div class="pos-panel bg-white border-slate-300 w-full max-w-2xl max-h-[90vh] flex flex-col p-4 sm:p-6 space-y-3 shadow-2xl overflow-hidden">
-			<div class="flex justify-between items-center pb-2 border-b border-slate-200 shrink-0">
-				<div class="flex items-center gap-2">
-					<Package class="w-5 h-5 text-purple-600" />
-					<h3 class="font-bold text-slate-900 text-sm sm:text-base">Katalog Cepat Toko Aneka Rasa 99</h3>
+			<div class="flex justify-between items-center pb-2 border-b border-slate-200 shrink-0 gap-2">
+				<div class="flex items-center gap-2 min-w-0">
+					<Package class="w-5 h-5 text-purple-600 shrink-0" />
+					<h3 class="font-bold text-slate-900 text-sm sm:text-base truncate">Katalog Cepat Toko Aneka Rasa 99</h3>
+					{#if isRefreshingCatalog && catalogProducts.length > 0}
+						<span class="text-[10px] font-mono text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded shrink-0">
+							Sinkron...
+						</span>
+					{/if}
 				</div>
-				<div class="flex items-center gap-2">
+				<div class="flex items-center gap-2 shrink-0">
 					<button
-						onclick={fetchCatalog}
+						type="button"
+						onclick={() => fetchCatalog({ silent: catalogProducts.length > 0, force: true })}
 						class="text-xs text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 px-2 py-1 rounded flex items-center gap-1 font-bold cursor-pointer transition-colors"
-						title="Segarkan Katalog Produk Terbaru"
+						title="Segarkan Katalog Produk Terbaru dari Server"
 					>
-						<RefreshCw class="w-3.5 h-3.5 {isLoadingCatalog ? 'animate-spin' : ''}" />
+						<RefreshCw class="w-3.5 h-3.5 {isLoadingCatalog || isRefreshingCatalog ? 'animate-spin' : ''}" />
 						<span class="hidden sm:inline">Segarkan</span>
 					</button>
-					<button onclick={() => (showCatalogModal = false)} class="text-slate-400 hover:text-slate-700 text-base cursor-pointer px-1">✕</button>
+					<button type="button" onclick={() => { showCatalogModal = false; barcodeInput?.focus(); }} class="text-slate-400 hover:text-slate-700 text-base cursor-pointer px-1">✕</button>
 				</div>
 			</div>
 
@@ -2755,6 +2857,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			<div class="relative shrink-0">
 				<Search class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
 				<input
+					bind:this={catalogSearchInput}
 					type="text"
 					bind:value={catalogSearch}
 					placeholder="Ketik nama makanan, kemplang, getas, atau barcode..."
@@ -2764,16 +2867,17 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 
 			<!-- Products Grid -->
 			<div class="flex-1 overflow-y-auto custom-scrollbar space-y-2 pr-1 min-h-[250px]">
-				{#if isLoadingCatalog}
+				{#if isLoadingCatalog && catalogProducts.length === 0}
 					<div class="py-16 text-center text-slate-400 text-xs">Memuat daftar produk...</div>
 				{:else if filteredCatalog.length === 0}
 					<div class="py-16 text-center text-slate-400 text-xs">Tidak ada produk yang cocok dengan kata kunci.</div>
 				{:else}
 					<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-						{#each filteredCatalog as item}
+						{#each visibleCatalogState.items as item (item.id)}
 							<button
+								type="button"
 								onclick={() => pickCatalogItem(item)}
-								class="text-left p-2.5 rounded-lg border border-slate-200 hover:border-purple-400 hover:bg-purple-50/50 transition-all flex justify-between items-center group cursor-pointer"
+								class="text-left p-2.5 rounded-lg border border-slate-200 hover:border-purple-400 hover:bg-purple-50/50 transition-colors flex justify-between items-center group cursor-pointer"
 							>
 								<div class="min-w-0 pr-2">
 									<p class="font-bold text-slate-900 text-xs group-hover:text-purple-700 truncate">{item.name}</p>
@@ -2790,12 +2894,33 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 							</button>
 						{/each}
 					</div>
+
+					{#if visibleCatalogState.hasMore}
+						<div class="pt-2 pb-1 flex flex-wrap items-center justify-center gap-2">
+							<button
+								type="button"
+								onclick={() => (catalogVisibleLimit += POS_CATALOG_LOAD_STEP)}
+								class="px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer transition-colors"
+							>
+								Muat {Math.min(POS_CATALOG_LOAD_STEP, visibleCatalogState.remainingCount)} produk lagi ({visibleCatalogState.remainingCount} tersisa)
+							</button>
+							<button
+								type="button"
+								onclick={() => (catalogVisibleLimit = filteredCatalog.length)}
+								class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-semibold cursor-pointer transition-colors"
+							>
+								Tampilkan Semua ({filteredCatalog.length})
+							</button>
+						</div>
+					{/if}
 				{/if}
 			</div>
 
-			<div class="pt-2 border-t border-slate-200 flex justify-between items-center text-xs shrink-0">
-				<span class="text-slate-500 text-[11px]">Klik produk untuk langsung memasukkan ke keranjang kasir.</span>
-				<button onclick={() => (showCatalogModal = false)} class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-1.5 rounded-lg font-bold text-xs cursor-pointer">
+			<div class="pt-2 border-t border-slate-200 flex justify-between items-center text-xs shrink-0 gap-2">
+				<span class="text-slate-500 text-[11px]">
+					Menampilkan {visibleCatalogState.items.length} dari {filteredCatalog.length} produk • Klik untuk tambah ke keranjang.
+				</span>
+				<button type="button" onclick={() => { showCatalogModal = false; barcodeInput?.focus(); }} class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-1.5 rounded-lg font-bold text-xs cursor-pointer shrink-0">
 					Selesai
 				</button>
 			</div>

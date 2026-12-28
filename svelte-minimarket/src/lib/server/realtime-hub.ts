@@ -1,3 +1,5 @@
+import { invalidatePosCatalogCache } from './pos-catalog-cache';
+
 export interface RealtimeEvent {
 	type: 'TRANSACTION_COMPLETED' | 'STOCK_CHANGED' | 'SYNC_PULSE' | 'SHOPEE_ORDER_RECEIVED';
 	data: {
@@ -55,6 +57,14 @@ export function getActiveClientCount(): number {
  * Broadcast an event to all connected clients (PC, HP, tablets)
  */
 export function broadcastRealtimeEvent(event: RealtimeEvent) {
+	if (
+		event.type === 'TRANSACTION_COMPLETED' ||
+		event.type === 'STOCK_CHANGED' ||
+		event.type === 'SHOPEE_ORDER_RECEIVED'
+	) {
+		invalidatePosCatalogCache();
+	}
+
 	const message = `event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`;
 
 	for (const controller of clients) {

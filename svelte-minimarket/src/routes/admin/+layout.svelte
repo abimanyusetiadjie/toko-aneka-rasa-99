@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, setContext } from 'svelte';
 	import { page } from '$app/stores';
 	import { invalidateAll } from '$app/navigation';
 	import { REALTIME_CHANNEL_NAME } from '$lib/stores/local-catalog.svelte';
@@ -30,6 +30,51 @@
 	let sseSource: EventSource | null = null;
 	let broadcastChannel: BroadcastChannel | null = null;
 	let toastTimer: any = null;
+	let invalidateDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let isInvalidating = false;
+	let pendingReinvalidate = false;
+
+	// Bagikan status koneksi SSE tunggal ke seluruh halaman child (/admin/*)
+	// agar tidak membuka koneksi EventSource ganda per tab.
+	const adminRealtime = $state<{
+		connected: boolean;
+		lastEvent: { type: string; message: string; seq: number } | null;
+	}>({
+		connected: false,
+		lastEvent: null
+	});
+	setContext('adminRealtime', adminRealtime);
+
+	function scheduleInvalidate(delayMs = 250) {
+		if (invalidateDebounceTimer) clearTimeout(invalidateDebounceTimer);
+		invalidateDebounceTimer = setTimeout(async () => {
+			invalidateDebounceTimer = null;
+			if (isInvalidating) {
+				pendingReinvalidate = true;
+				return;
+			}
+			isInvalidating = true;
+			try {
+				await invalidateAll();
+			} catch {
+				// Abaikan jika navigasi sedang berlangsung
+			} finally {
+				isInvalidating = false;
+				if (pendingReinvalidate) {
+					pendingReinvalidate = false;
+					scheduleInvalidate(250);
+				}
+			}
+		}, delayMs);
+	}
+
+	function emitChildRealtimeEvent(type: string, message: string) {
+		adminRealtime.lastEvent = {
+			type,
+			message,
+			seq: (adminRealtime.lastEvent?.seq || 0) + 1
+		};
+	}
 
 	const warehouseLinks = [
 		{ href: '/admin/inventory', label: 'Katalog Produk & Satuan', icon: Package },
@@ -55,48 +100,60 @@
 		if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
 			try {
 				broadcastChannel = new BroadcastChannel(REALTIME_CHANNEL_NAME);
-				broadcastChannel.onmessage = async (event) => {
+				broadcastChannel.onmessage = (event) => {
 					if (event.data?.type === 'TRANSACTION_COMPLETED') {
-						await invalidateAll();
-						showLiveToast(
-							`Transaksi Kasir Baru (${event.data.receiptNumber || 'Selesai'}) • Stok diperbarui secara real-time!`
-						);
+						const msg = `Transaksi Kasir Baru (${event.data.receiptNumber || 'Selesai'}) • Stok diperbarui secara real-time!`;
+						scheduleInvalidate(250);
+						emitChildRealtimeEvent('TRANSACTION_COMPLETED', msg);
+						showLiveToast(msg);
 					}
 				};
 			} catch {}
 		}
 
-		// 2. Sinkronisasi Lintas-Perangkat (Server-Sent Events: HP Owner <-> PC Kasir)
+		// 2. Sinkronisasi Lintas-Perangkat (1 koneksi SSE tunggal per tab admin)
 		if (typeof window !== 'undefined' && 'EventSource' in window) {
 			try {
 				sseSource = new EventSource('/api/realtime/events');
 				sseSource.onopen = () => {
 					isSseConnected = true;
+					adminRealtime.connected = true;
 				};
 
-				sseSource.addEventListener('TRANSACTION_COMPLETED', async (e: MessageEvent) => {
+				sseSource.addEventListener('TRANSACTION_COMPLETED', (e: MessageEvent) => {
 					try {
-						const data = JSON.parse(e.data);
-						await invalidateAll();
-						showLiveToast(
-							`Transaksi Kasir Baru (${data.receiptNumber || 'Selesai'}) • Stok diperbarui secara real-time!`
-						);
-					} catch {}
+						const payload = JSON.parse(e.data || '{}');
+						const msg =
+							payload.message ||
+							`Transaksi Kasir Baru (${payload.receiptNumber || 'Selesai'}) • Stok diperbarui secara real-time!`;
+						scheduleInvalidate(250);
+						emitChildRealtimeEvent('TRANSACTION_COMPLETED', msg);
+						showLiveToast(msg);
+					} catch {
+						scheduleInvalidate(250);
+					}
 				});
 
-				sseSource.addEventListener('STOCK_CHANGED', async (e: MessageEvent) => {
+				sseSource.addEventListener('STOCK_CHANGED', (e: MessageEvent) => {
 					try {
-						const data = JSON.parse(e.data || '{}');
-						await invalidateAll();
-						showLiveToast(data.message || `Perubahan Stok Gudang • Seluruh data telah disinkronkan real-time!`);
+						const payload = JSON.parse(e.data || '{}');
+						const msg =
+							payload.message ||
+							`Perubahan Stok Gudang • Seluruh data telah disinkronkan real-time!`;
+						scheduleInvalidate(250);
+						emitChildRealtimeEvent('STOCK_CHANGED', msg);
+						showLiveToast(msg);
 					} catch {
-						await invalidateAll();
-						showLiveToast(`Perubahan Stok Gudang • Seluruh data telah disinkronkan real-time!`);
+						const msg = `Perubahan Stok Gudang • Seluruh data telah disinkronkan real-time!`;
+						scheduleInvalidate(250);
+						emitChildRealtimeEvent('STOCK_CHANGED', msg);
+						showLiveToast(msg);
 					}
 				});
 
 				sseSource.onerror = () => {
 					isSseConnected = false;
+					adminRealtime.connected = false;
 				};
 			} catch {}
 		}
@@ -106,6 +163,7 @@
 		if (broadcastChannel) broadcastChannel.close();
 		if (sseSource) sseSource.close();
 		if (toastTimer) clearTimeout(toastTimer);
+		if (invalidateDebounceTimer) clearTimeout(invalidateDebounceTimer);
 	});
 </script>
 

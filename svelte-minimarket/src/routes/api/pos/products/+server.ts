@@ -1,12 +1,18 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { query } from '$lib/server/db';
+import {
+	getCachedPosCatalog,
+	invalidatePosCatalogCache,
+	type CachedPosCatalogProduct
+} from '$lib/server/pos-catalog-cache';
 
 export const GET: RequestHandler = async ({ url, setHeaders }) => {
 	setHeaders({
-		'cache-control': 'no-cache, no-store, must-revalidate'
+		'cache-control': 'private, no-cache, no-store, must-revalidate'
 	});
 	const search = url.searchParams.get('q')?.trim() || '';
+	const forceFresh = url.searchParams.get('fresh') === '1';
 
 	let sql = `
 		SELECT 
@@ -46,9 +52,23 @@ export const GET: RequestHandler = async ({ url, setHeaders }) => {
 	sql += ` ORDER BY p.name ASC LIMIT 1000`;
 
 	try {
-		const products = await query(sql, params);
+		if (!search) {
+			if (forceFresh) {
+				invalidatePosCatalogCache();
+			}
+			const { products, cacheHit } = await getCachedPosCatalog(async () => {
+				const rows = await query<CachedPosCatalogProduct>(sql, params);
+				return rows || [];
+			});
+			setHeaders({
+				'x-catalog-cache': cacheHit ? 'HIT' : 'MISS'
+			});
+			return json({ products });
+		}
+
+		const products = await query<CachedPosCatalogProduct>(sql, params);
 		return json({ products: products || [] });
 	} catch (e: any) {
-		return json({ products: [] });
+		return json({ products: [], error: true }, { status: 503 });
 	}
 };
