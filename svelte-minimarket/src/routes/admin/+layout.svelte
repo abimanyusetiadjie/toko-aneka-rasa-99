@@ -151,6 +151,23 @@
 					}
 				});
 
+				sseSource.addEventListener('SHIFT_CLOSED', (e: MessageEvent) => {
+					try {
+						const payload = JSON.parse(e.data || '{}');
+						const msg =
+							payload.message ||
+							`Laporan Tutup Shift Baru • BI Dashboard diperbarui secara real-time!`;
+						scheduleInvalidate(200);
+						emitChildRealtimeEvent('SHIFT_CLOSED', msg);
+						showLiveToast(msg);
+					} catch {
+						const msg = `Laporan Tutup Shift Baru • BI Dashboard diperbarui secara real-time!`;
+						scheduleInvalidate(200);
+						emitChildRealtimeEvent('SHIFT_CLOSED', msg);
+						showLiveToast(msg);
+					}
+				});
+
 				sseSource.onerror = () => {
 					isSseConnected = false;
 					adminRealtime.connected = false;

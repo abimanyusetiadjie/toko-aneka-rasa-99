@@ -1594,6 +1594,7 @@ export async function getDbRecentShifts(): Promise<any[]> {
 					notes,
 					opened_at,
 					closed_at,
+					COALESCE(expenses_detail, '[]'::jsonb) AS expenses_detail,
 					COALESCE(shift_number, 1) AS shift_number,
 					COALESCE(NULLIF(shift_label, ''), 'Shift ' || COALESCE(shift_number, 1)::text) AS shift_label,
 					COALESCE(close_type, 'END_OF_DAY') AS close_type,

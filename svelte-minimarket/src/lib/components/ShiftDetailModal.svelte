@@ -375,12 +375,9 @@
 									{#each detail.expenses as exp (exp.id)}
 										<div class="py-2 flex items-start justify-between gap-2">
 											<div class="min-w-0">
-												<p class="font-bold text-slate-900 truncate">{exp.category}</p>
-												{#if exp.notes && exp.notes !== exp.category}
-													<p class="text-[11px] text-slate-600 leading-snug">{exp.notes}</p>
-												{/if}
-												<p class="text-[10px] text-slate-400 font-mono mt-0.5">
-													{formatWibClock(exp.created_at)} WIB • Petugas: {exp.cashier}
+												<p class="font-bold text-slate-900 leading-snug">{exp.notes || exp.category}</p>
+												<p class="text-[10px] text-slate-500 mt-0.5">
+													<span class="font-semibold text-amber-800">{exp.category}</span> • {formatWibClock(exp.created_at)} WIB • Petugas: {exp.cashier}
 												</p>
 											</div>
 											<span class="font-mono font-bold text-rose-600 shrink-0">

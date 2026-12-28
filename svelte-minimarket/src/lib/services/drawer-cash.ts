@@ -400,6 +400,49 @@ export function normalizeShiftExpenseItems(raw: unknown): ShiftExpenseItem[] {
 }
 
 /**
+ * Format label 1 baris untuk 1 item pengeluaran kasir (memprioritaskan keterangan bebas yang diisi kasir).
+ */
+export function formatExpenseItemLabel(item: Pick<ShiftExpenseItem, 'category' | 'notes'>): string {
+	const cat = String(item?.category || '').trim();
+	const notes = String(item?.notes || '').trim();
+	if (notes && notes.toLowerCase() !== cat.toLowerCase()) {
+		return cat && cat.toLowerCase() !== 'lain-lain' ? `${notes} (${cat})` : notes;
+	}
+	return notes || cat || 'Pengeluaran Kasir';
+}
+
+/**
+ * Ringkasan teks pengeluaran kasir untuk ditampilkan di baris tabel BI Dashboard, PDF A4, dan Excel.
+ */
+export function formatShiftExpensesSummary(
+	raw: unknown,
+	options?: { maxItems?: number; includeAmount?: boolean }
+): string {
+	const items = normalizeShiftExpenseItems(raw);
+	if (items.length === 0) return '';
+	const maxItems = options?.maxItems ?? 3;
+	const includeAmount = options?.includeAmount ?? false;
+
+	const parts = items.slice(0, maxItems).map((item) => {
+		const primary =
+			item.notes && item.notes.toLowerCase() !== item.category.toLowerCase()
+				? item.notes
+				: item.category;
+		if (!includeAmount) return primary;
+		const shortAmt =
+			item.amount >= 1000 && item.amount % 1000 === 0
+				? `${item.amount / 1000}rb`
+				: `Rp${item.amount.toLocaleString('id-ID')}`;
+		return `${primary} (${shortAmt})`;
+	});
+
+	if (items.length > maxItems) {
+		parts.push(`+${items.length - maxItems} lainnya`);
+	}
+	return parts.join(', ');
+}
+
+/**
  * Menyusun payload Detail Shift lengkap untuk modal audit BI Dashboard (konsisten antara DB & fallback).
  */
 export function buildShiftDetailSummary(params: {

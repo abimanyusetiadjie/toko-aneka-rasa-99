@@ -1,9 +1,11 @@
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { saveDbShiftClosing, getDbRecentShifts } from '$lib/server/db';
+import { broadcastRealtimeEvent } from '$lib/server/realtime-hub';
 import {
 	DEFAULT_SHIFT_STARTING_CASH,
 	calculateShiftDepositBreakdown,
+	formatShiftExpensesSummary,
 	formatShiftLabel,
 	isShiftTodayWib,
 	normalizeShiftCloseType,
@@ -96,6 +98,22 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	};
 
 	const saved = await saveDbShiftClosing(shiftRecord);
+	const expSummary = formatShiftExpensesSummary(expensesDetail, { maxItems: 2, includeAmount: true });
+
+	// Siarkan ke seluruh tab admin & BI Dashboard agar laporan shift langsung muncul real-time tanpa F5
+	broadcastRealtimeEvent({
+		type: 'SHIFT_CLOSED',
+		data: {
+			shiftId: saved.id,
+			shiftLabel: saved.shift_label,
+			cashierName: saved.cashier_name,
+			closeType: saved.close_type,
+			totalExpenses: saved.total_expenses,
+			expensesSummary: expSummary,
+			message: `${saved.shift_label} (${saved.cashier_name}) selesai diarsipkan${saved.total_expenses > 0 ? ` • Kas keluar -Rp ${Number(saved.total_expenses).toLocaleString('id-ID')}` : ''}`,
+			timestamp: new Date().toISOString()
+		}
+	});
 
 	return json(
 		{

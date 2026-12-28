@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy, tick } from 'svelte';
+	import { onMount, onDestroy, tick, getContext } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import logoWebp from '$lib/assets/logo.webp';
 	import TransactionDetailModal from '$lib/components/TransactionDetailModal.svelte';
@@ -9,6 +9,7 @@
 		type TransactionDetailResponse
 	} from '$lib/services/dashboard-bi';
 	import {
+		formatShiftExpensesSummary,
 		formatShiftLabel,
 		getShiftRowDepositAmount,
 		isShiftTodayWib,
@@ -62,6 +63,22 @@
 	let selectedShiftDetail = $state<ShiftDetailResponse | null>(null);
 	let lastRequestedShift = $state<any>(null);
 	const shiftDetailCache = new Map<string, ShiftDetailResponse>();
+	const adminRealtime = getContext<
+		| {
+				connected: boolean;
+				lastEvent: { type: string; message: string; seq: number } | null;
+		  }
+		| undefined
+	>('adminRealtime');
+	let lastShiftRealtimeSeq = 0;
+
+	$effect(() => {
+		const evt = adminRealtime?.lastEvent;
+		if (evt && evt.type === 'SHIFT_CLOSED' && evt.seq > lastShiftRealtimeSeq) {
+			lastShiftRealtimeSeq = evt.seq;
+			shiftDetailCache.clear();
+		}
+	});
 
 	async function openShiftDetail(shift: any) {
 		if (!shift?.id) return;
@@ -624,6 +641,7 @@
 						const cType = normalizeShiftCloseType(s.close_type);
 						const nonCash = (Number(s.total_qris_sales) || 0) + (Number(s.total_transfer_sales) || 0);
 						const deposit = getShiftRowDepositAmount(s);
+						const expNotes = formatShiftExpensesSummary(s.expenses_detail, { maxItems: 5, includeAmount: true });
 						return `
 						<tr>
 							<td><b>${s.shift_label || formatShiftLabel(s.shift_number)}</b></td>
@@ -633,7 +651,7 @@
 							<td class="currency">${Number(s.starting_cash || 0).toLocaleString('id-ID')}</td>
 							<td class="currency">${Number(s.total_cash_sales || 0).toLocaleString('id-ID')}</td>
 							<td class="currency">${nonCash.toLocaleString('id-ID')}</td>
-							<td class="currency">${Number(s.total_expenses || 0).toLocaleString('id-ID')}</td>
+							<td class="currency">${Number(s.total_expenses || 0).toLocaleString('id-ID')}${expNotes ? `<br><span style="font-family: Calibri, Arial, sans-serif; font-size: 8.5pt; color: #92400e;">${expNotes}</span>` : ''}</td>
 							<td class="currency">${Number(s.expected_drawer_cash || 0).toLocaleString('id-ID')} / ${s.actual_physical_cash !== null ? Number(s.actual_physical_cash).toLocaleString('id-ID') : '-'}</td>
 							<td class="currency" style="color: #059669; font-weight: bold;">${deposit.toLocaleString('id-ID')}</td>
 						</tr>`;
@@ -1632,6 +1650,8 @@
 							{@const nonCash = (Number(shift.total_qris_sales) || 0) + (Number(shift.total_transfer_sales) || 0)}
 							{@const depositAmt = getShiftRowDepositAmount(shift)}
 							{@const isToday = isShiftTodayWib(shift.closed_at)}
+							{@const expSummaryShort = formatShiftExpensesSummary(shift.expenses_detail, { maxItems: 2, includeAmount: false })}
+							{@const expSummaryFull = formatShiftExpensesSummary(shift.expenses_detail, { maxItems: 10, includeAmount: true })}
 							<tr class="hover:bg-blue-50/40 transition-colors">
 								<td class="py-2.5 px-2.5 whitespace-nowrap">
 									<div class="flex items-center gap-1.5 flex-wrap">
@@ -1690,10 +1710,14 @@
 										<span class="text-slate-400">-</span>
 									{/if}
 								</td>
-								<td class="py-2.5 px-2 text-right font-mono text-[11px] text-rose-600 whitespace-nowrap">
+								<td class="py-2.5 px-2 text-right font-mono text-[11px] text-rose-600 whitespace-nowrap" title={expSummaryFull || undefined}>
 									{#if Number(shift.total_expenses || 0) > 0}
 										<span class="font-bold block">-{Number(shift.total_expenses).toLocaleString('id-ID')}</span>
-										{#if Number(shift.expenses_count || 0) > 0}
+										{#if expSummaryShort}
+											<span class="block text-[9px] font-sans text-amber-800 font-semibold truncate max-w-[130px] ml-auto">
+												{expSummaryShort}
+											</span>
+										{:else if Number(shift.expenses_count || 0) > 0}
 											<span class="text-[9px] font-sans text-amber-700 font-semibold">{shift.expenses_count} item</span>
 										{/if}
 									{:else}
@@ -2033,6 +2057,7 @@
 										{@const closeType = normalizeShiftCloseType(shift.close_type)}
 										{@const nonCash = (Number(shift.total_qris_sales) || 0) + (Number(shift.total_transfer_sales) || 0)}
 										{@const depositAmt = getShiftRowDepositAmount(shift)}
+										{@const pdfExpSummary = formatShiftExpensesSummary(shift.expenses_detail, { maxItems: 4, includeAmount: true })}
 										<tr class="hover:bg-slate-50">
 											<td class="p-1.5 font-sans font-bold text-slate-900 border-r border-slate-200">
 												{shift.shift_label || formatShiftLabel(shift.shift_number)}
@@ -2048,7 +2073,14 @@
 											<td class="p-1.5 text-right text-slate-600 border-r border-slate-200">{Number(shift.starting_cash || 0).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-slate-900 border-r border-slate-200">{Number(shift.total_cash_sales || 0).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-sky-700 border-r border-slate-200">{nonCash.toLocaleString('id-ID')}</td>
-											<td class="p-1.5 text-right text-red-700 border-r border-slate-200">{Number(shift.total_expenses || 0).toLocaleString('id-ID')}</td>
+											<td class="p-1.5 text-right text-red-700 border-r border-slate-200">
+												<span>{Number(shift.total_expenses || 0).toLocaleString('id-ID')}</span>
+												{#if pdfExpSummary}
+													<span class="block font-sans text-[8.5px] text-amber-800 font-normal leading-tight mt-0.5 max-w-[130px] ml-auto">
+														{pdfExpSummary}
+													</span>
+												{/if}
+											</td>
 											<td class="p-1.5 text-right text-blue-800 font-bold border-r border-slate-200">{Number(shift.expected_drawer_cash || 0).toLocaleString('id-ID')}</td>
 											<td class="p-1.5 text-right text-slate-900 font-bold border-r border-slate-200">
 												{#if shift.actual_physical_cash !== null && shift.actual_physical_cash !== undefined}

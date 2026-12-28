@@ -54,12 +54,13 @@
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		const cleanAmount = Math.round(Number(amount) || 0);
-		if (cleanAmount <= 0) return;
+		const cleanNotes = notes.trim();
+		if (cleanAmount <= 0 || !cleanNotes) return;
 
 		await onSubmit({
 			category,
 			amount: cleanAmount,
-			notes: notes.trim() || category,
+			notes: cleanNotes,
 			cashier: takenBy.trim() || undefined
 		});
 
@@ -182,15 +183,16 @@
 
 					<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
 						<div>
-							<label for="petty-notes" class="block text-[11px] font-bold text-slate-700 mb-1">
-								Catatan Singkat (Opsional)
+							<label for="petty-notes" class="block text-[11px] font-bold text-slate-800 mb-1">
+								Keterangan Pengeluaran (Untuk Apa) <span class="text-rose-600">*</span>
 							</label>
 							<input
 								id="petty-notes"
 								type="text"
+								required
 								bind:value={notes}
-								placeholder="Contoh: Beli 2 pak kresek besar"
-								class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 outline-none focus:border-amber-500"
+								placeholder="Tulis bebas: beli kresek, bensin, galon, lakban, dll..."
+								class="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg text-xs font-medium text-slate-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-100"
 							/>
 						</div>
 						<div>
@@ -210,7 +212,7 @@
 
 					<button
 						type="submit"
-						disabled={isSubmitting || !amount || amount <= 0}
+						disabled={isSubmitting || !amount || amount <= 0 || !notes.trim()}
 						class="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-black text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
 					>
 						<Plus class="w-4 h-4" />
@@ -245,16 +247,14 @@
 											<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
 												KELUAR
 											</span>
-											<span class="text-xs font-bold text-slate-900 truncate">{entry.category}</span>
+											<span class="text-xs font-bold text-slate-900 truncate">{entry.notes || entry.category}</span>
 											{#if entry.created_at}
 												<span class="text-[10px] font-mono text-slate-400">{formatTime(entry.created_at)}</span>
 											{/if}
 										</div>
-										{#if (entry.notes && entry.notes !== entry.category) || entry.cashier}
-											<p class="text-[11px] text-slate-500 mt-0.5 truncate">
-												{entry.notes && entry.notes !== entry.category ? entry.notes : ''}{entry.notes && entry.notes !== entry.category && entry.cashier ? ' • ' : ''}{entry.cashier ? `Oleh: ${entry.cashier}` : ''}
-											</p>
-										{/if}
+										<p class="text-[11px] text-slate-500 mt-0.5 truncate">
+											{entry.category}{entry.cashier ? ` • Oleh: ${entry.cashier}` : ''}
+										</p>
 									</div>
 									<div class="flex items-center gap-2 shrink-0">
 										<span class="font-mono font-black text-sm text-rose-600">

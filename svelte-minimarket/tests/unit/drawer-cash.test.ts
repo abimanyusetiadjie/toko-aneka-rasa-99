@@ -4,6 +4,8 @@ import {
 	buildShiftDetailSummary,
 	calculateShiftDepositBreakdown,
 	calculateShiftExpectedCash,
+	formatExpenseItemLabel,
+	formatShiftExpensesSummary,
 	formatShiftLabel,
 	getShiftRowDepositAmount,
 	getWibDateKey,
@@ -246,5 +248,19 @@ describe('Unit Tests: Ganti Shift, Reset Modal Rp 250.000 & Histori BI Dashboard
 		expect(detail.transactions).toHaveLength(1);
 		expect(detail.transactions[0].payment_method).toBe('DEBIT');
 		expect(detail.owner_deposit_amount).toBe(580000);
+
+		expect(formatExpenseItemLabel({ category: 'Lain-lain', notes: 'Beli es batu & lakban' })).toBe('Beli es batu & lakban');
+		expect(formatExpenseItemLabel({ category: 'Kantong / Plastik', notes: 'Kresek besar 2 pack' })).toBe(
+			'Kresek besar 2 pack (Kantong / Plastik)'
+		);
+		expect(
+			formatShiftExpensesSummary(
+				[
+					{ category: 'Konsumsi / Air Minum', amount: 10000, notes: 'Beli galon air' },
+					{ category: 'Lain-lain', amount: 15000, notes: 'Beli lakban 3 roll' }
+				],
+				{ maxItems: 2, includeAmount: true }
+			)
+		).toBe('Beli galon air (10rb), Beli lakban 3 roll (15rb)');
 	});
 });

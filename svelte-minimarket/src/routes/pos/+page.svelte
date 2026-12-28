@@ -17,6 +17,7 @@
 		PETTY_CASH_QUICK_AMOUNTS,
 		calculateShiftDepositBreakdown,
 		calculateShiftExpectedCash,
+		formatExpenseItemLabel,
 		formatShiftLabel,
 		getWibDateKey,
 		resolveNextShiftNumber,
@@ -517,7 +518,7 @@
 ℹ️ _Catatan: Uang QRIS & Transfer langsung masuk ke rekening bank toko._
 
 *2. KAS KELUAR (${cashOutEntries.length} catatan):*
-${cashOutEntries.length === 0 ? '  (Tidak ada kas keluar di shift ini)' : cashOutEntries.map(e => `  - ${e.category}: -${formatCurrency(e.amount)} (${e.notes || '-'})`).join('\n')}
+${cashOutEntries.length === 0 ? '  (Tidak ada kas keluar di shift ini)' : cashOutEntries.map(e => `  - ${formatExpenseItemLabel(e)}: -${formatCurrency(e.amount)}${e.cashier ? ` [${e.cashier}]` : ''}`).join('\n')}
 
 *3. HITUNGAN UANG LACI & SETORAN:*
 • Modal Awal ${activeShiftLabel}: ${formatCurrency(startingCash)}
@@ -3267,31 +3268,46 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 									</button>
 								{/each}
 							</div>
-							<div class="flex flex-col sm:flex-row gap-2">
-								<input
-									type="text"
-									bind:value={inlineExpNotes}
-									placeholder="Keterangan singkat (mis. beli kresek 2 pack, parkir, galon)..."
-									class="flex-1 px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 outline-none focus:border-amber-500"
-								/>
-								<button
-									type="button"
-									disabled={isSubmittingExpense || !inlineExpAmount || inlineExpAmount <= 0}
-									onclick={async () => {
-										if (!inlineExpAmount || inlineExpAmount <= 0) return;
-										await handleAddExpense({
-											category: inlineExpCategory,
-											amount: inlineExpAmount,
-											notes: inlineExpNotes.trim() || inlineExpCategory,
-											cashier: trimmedClosingPersonName || undefined
-										});
-										inlineExpAmount = 0;
-										inlineExpNotes = '';
-									}}
-									class="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs shrink-0 cursor-pointer transition-colors"
-								>
-									Simpan (-{formatCurrency(inlineExpAmount || 0)})
-								</button>
+							<div class="space-y-1.5">
+								<label for="closing-inline-exp-notes" class="block text-[10px] font-bold text-slate-700 uppercase">
+									Keterangan Pengeluaran (Untuk Apa) <span class="text-rose-600">*</span>
+								</label>
+								<div class="flex flex-col sm:flex-row gap-2">
+									<input
+										id="closing-inline-exp-notes"
+										type="text"
+										bind:value={inlineExpNotes}
+										placeholder="Tulis bebas: beli kresek 2 pack, galon, bensin, parkir, lakban, dll..."
+										class="flex-1 px-2.5 py-2 bg-white border border-amber-300 rounded-lg text-xs font-medium text-slate-900 outline-none focus:border-amber-500"
+									/>
+									<button
+										type="button"
+										disabled={isSubmittingExpense || !inlineExpAmount || inlineExpAmount <= 0 || !inlineExpNotes.trim()}
+										onclick={async () => {
+											if (!inlineExpAmount || inlineExpAmount <= 0 || !inlineExpNotes.trim()) return;
+											await handleAddExpense({
+												category: inlineExpCategory,
+												amount: inlineExpAmount,
+												notes: inlineExpNotes.trim(),
+												cashier: trimmedClosingPersonName || undefined
+											});
+											inlineExpAmount = 0;
+											inlineExpNotes = '';
+										}}
+										class="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs shrink-0 cursor-pointer transition-colors"
+									>
+										Simpan (-{formatCurrency(inlineExpAmount || 0)})
+									</button>
+								</div>
+								{#if inlineExpAmount > 0 && !inlineExpNotes.trim()}
+									<p class="text-[10px] font-semibold text-amber-800">
+										Isi keterangan pengeluaran (untuk apa) lalu klik tombol <strong>Simpan</strong> agar otomatis memotong laci & masuk ke BI Dashboard.
+									</p>
+								{:else if inlineExpAmount > 0 && inlineExpNotes.trim()}
+									<p class="text-[10px] font-semibold text-amber-800">
+										Klik <strong>Simpan (-{formatCurrency(inlineExpAmount)})</strong> di sebelah kanan sebelum tutup shift.
+									</p>
+								{/if}
 							</div>
 						</div>
 					{/if}
@@ -3301,12 +3317,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 							{#each cashOutEntries as exp (exp.id)}
 								<div class="px-3.5 py-2 flex items-center justify-between gap-2 text-xs bg-white">
 									<div class="min-w-0">
-										<span class="font-bold text-slate-800">{exp.category}</span>
-										{#if exp.notes && exp.notes !== exp.category}
-											<span class="text-slate-500"> — {exp.notes}</span>
-										{/if}
-										<span class="block text-[10px] text-slate-400 font-mono">
-											{formatWibClock(exp.created_at)} WIB{exp.cashier ? ` • ${exp.cashier}` : ''}
+										<span class="font-bold text-slate-900">{exp.notes || exp.category}</span>
+										<span class="block text-[10px] text-slate-500">
+											{exp.category} • {formatWibClock(exp.created_at)} WIB{exp.cashier ? ` • ${exp.cashier}` : ''}
 										</span>
 									</div>
 									<div class="flex items-center gap-2 shrink-0">
@@ -3611,9 +3624,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		<div class="text-[10px] space-y-0.5 border-b border-black border-dashed py-1">
 			<div class="flex justify-between font-bold"><span>KAS KELUAR ({cashOutEntries.length})</span></div>
 			{#each cashOutEntries as exp}
-				<div class="flex justify-between text-[9px]">
-					<span class="truncate max-w-[130px]">{exp.category}</span>
-					<span>-{formatCurrency(exp.amount)}</span>
+				<div class="flex justify-between text-[9px] gap-1">
+					<span class="truncate max-w-[145px]">{formatExpenseItemLabel(exp)}</span>
+					<span class="shrink-0">-{formatCurrency(exp.amount)}</span>
 				</div>
 			{/each}
 			<div class="flex justify-between font-bold pt-0.5">

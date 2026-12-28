@@ -1,7 +1,7 @@
 import { invalidatePosCatalogCache } from './pos-catalog-cache';
 
 export interface RealtimeEvent {
-	type: 'TRANSACTION_COMPLETED' | 'STOCK_CHANGED' | 'SYNC_PULSE' | 'SHOPEE_ORDER_RECEIVED';
+	type: 'TRANSACTION_COMPLETED' | 'STOCK_CHANGED' | 'SYNC_PULSE' | 'SHOPEE_ORDER_RECEIVED' | 'SHIFT_CLOSED';
 	data: {
 		receiptNumber?: string;
 		orderSn?: string;
