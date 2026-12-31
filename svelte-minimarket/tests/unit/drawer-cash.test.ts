@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+	BI_SHIFT_INITIAL_VISIBLE,
 	DEFAULT_SHIFT_STARTING_CASH,
 	buildShiftDetailSummary,
 	calculateShiftDepositBreakdown,
 	calculateShiftExpectedCash,
+	filterShiftsByPeriod,
 	formatExpenseItemLabel,
 	formatShiftExpensesSummary,
 	formatShiftLabel,
@@ -11,6 +13,7 @@ import {
 	getWibDateKey,
 	normalizeShiftExpenseItems,
 	resolveNextShiftNumber,
+	sliceVisibleShifts,
 	summarizeShiftExpenses,
 	summarizeShiftHistory,
 	validateShiftCloseInput
@@ -262,5 +265,48 @@ describe('Unit Tests: Ganti Shift, Reset Modal Rp 250.000 & Histori BI Dashboard
 				{ maxItems: 2, includeAmount: true }
 			)
 		).toBe('Beli galon air (10rb), Beli lakban 3 roll (15rb)');
+	});
+
+	it('Filters shifts by active BI Dashboard period (daily, weekly, monthly, custom, all) and slices initial 10 rows', () => {
+		const now = new Date('2026-12-31T14:00:00Z'); // 21:00 WIB on 2026-12-31
+		const shifts = [
+			{ id: 's-today-2', closed_at: '2026-12-31T13:53:00Z' }, // 31 Des 20:53 WIB
+			{ id: 's-today-1', closed_at: '2026-12-31T06:33:00Z' }, // 31 Des 13:33 WIB
+			{ id: 's-yest', closed_at: '2026-12-30T15:08:00Z' }, // 30 Des 22:08 WIB
+			{ id: 's-5d', closed_at: '2026-12-26T10:00:00Z' }, // 26 Des 17:00 WIB
+			{ id: 's-15d', closed_at: '2026-12-16T10:00:00Z' }, // 16 Des 17:00 WIB
+			{ id: 's-prev-mo', closed_at: '2026-11-28T10:00:00Z' } // 28 Nov 17:00 WIB
+		];
+
+		expect(filterShiftsByPeriod(shifts, { period: 'daily', now }).map((s) => s.id)).toEqual([
+			's-today-2',
+			's-today-1'
+		]);
+		expect(filterShiftsByPeriod(shifts, { period: 'weekly', now }).map((s) => s.id)).toEqual([
+			's-today-2',
+			's-today-1',
+			's-yest',
+			's-5d'
+		]);
+		expect(filterShiftsByPeriod(shifts, { period: 'monthly', now })).toHaveLength(5);
+		expect(
+			filterShiftsByPeriod(shifts, {
+				period: 'custom',
+				dateFrom: '2026-12-26',
+				dateTo: '2026-12-30',
+				now
+			}).map((s) => s.id)
+		).toEqual(['s-yest', 's-5d']);
+		expect(filterShiftsByPeriod(shifts, { period: 'all', now })).toHaveLength(6);
+
+		const twentyFive = Array.from({ length: 25 }, (_, i) => ({ id: `s-${i + 1}` }));
+		const collapsed = sliceVisibleShifts(twentyFive, false);
+		expect(collapsed.items).toHaveLength(BI_SHIFT_INITIAL_VISIBLE);
+		expect(collapsed.hasMore).toBe(true);
+		expect(collapsed.hiddenCount).toBe(15);
+
+		const expanded = sliceVisibleShifts(twentyFive, true);
+		expect(expanded.items).toHaveLength(25);
+		expect(expanded.hasMore).toBe(false);
 	});
 });

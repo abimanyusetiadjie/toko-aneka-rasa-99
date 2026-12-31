@@ -9,11 +9,13 @@
 		type TransactionDetailResponse
 	} from '$lib/services/dashboard-bi';
 	import {
+		BI_SHIFT_INITIAL_VISIBLE,
 		formatShiftExpensesSummary,
 		formatShiftLabel,
 		getShiftRowDepositAmount,
 		isShiftTodayWib,
 		normalizeShiftCloseType,
+		sliceVisibleShifts,
 		summarizeShiftHistory,
 		type ShiftDetailResponse
 	} from '$lib/services/drawer-cash';
@@ -212,15 +214,20 @@
 		showAllTransactions ? filteredTransactions : filteredTransactions.slice(0, 10)
 	);
 
-	// Filter & Ringkasan Histori Pergantian Shift (Ganti Shift Reset Rp 250.000 & Tutup Toko)
-	let shiftScope = $state<'ALL' | 'TODAY'>('ALL');
-	let todayShiftsList = $derived(
-		(data.recentShifts || []).filter((s: any) => isShiftTodayWib(s?.closed_at))
+	// Histori Pergantian Shift mengikuti filter periode/tanggal BI Dashboard + batas 10 baris awal (anti scroll fatigue)
+	let showAllShifts = $state(false);
+	let periodShifts = $derived<any[]>((data.recentShifts || []) as any[]);
+	let shiftVisibleState = $derived(
+		sliceVisibleShifts<any>(periodShifts, showAllShifts, BI_SHIFT_INITIAL_VISIBLE)
 	);
-	let displayedShifts = $derived(
-		shiftScope === 'TODAY' ? todayShiftsList : (data.recentShifts || [])
-	);
-	let displayedShiftTotals = $derived(summarizeShiftHistory(displayedShifts));
+	let displayedShiftTotals = $derived(summarizeShiftHistory(periodShifts));
+
+	$effect(() => {
+		const _syncPeriodKey = `${data.period}:${data.dateFrom}:${data.dateTo}`;
+		if (_syncPeriodKey) {
+			showAllShifts = false;
+		}
+	});
 
 	function formatWibClock(iso: string | null | undefined): string {
 		if (!iso) return '--.--';
@@ -616,10 +623,10 @@
 				</tbody>
 			</table>
 
-			${(data.recentShifts && data.recentShifts.length > 0) ? `
+			${(periodShifts.length > 0) ? `
 			<br>
 			<table>
-				<tr><td colspan="10" style="font-size: 11pt; font-weight: bold; color: #0f172a;">RIWAYAT PERGANTIAN SHIFT & TUTUP KASIR (Z-REPORT)</td></tr>
+				<tr><td colspan="10" style="font-size: 11pt; font-weight: bold; color: #0f172a;">RIWAYAT PERGANTIAN SHIFT & TUTUP KASIR (${periodLabel.toUpperCase()})</td></tr>
 			</table>
 			<table class="data-table">
 				<thead>
@@ -1461,7 +1468,7 @@
 					</tr>
 				</thead>
 				<tbody class="divide-y divide-slate-100">
-					{#each displayedTransactions as tx (tx.id)}
+					{#each displayedTransactions as tx, txIdx (`${tx.channel || 'POS'}-${tx.id || tx.receipt_number}-${txIdx}`)}
 						<tr class="even:bg-slate-50/40 hover:bg-blue-50/40 transition-colors {tx.status === 'VOID' ? 'opacity-65' : ''}">
 							<td class="py-2.5 px-2 text-slate-600 text-[11px] font-mono whitespace-nowrap">
 								{formatShortDateTime(tx.created_at)}
@@ -1563,42 +1570,58 @@
 	</section>
 
 
-	<!-- 7. Riwayat Pergantian Shift & Tutup Kasir (Z-Report) -->
+	<!-- 7. Riwayat Pergantian Shift & Tutup Kasir (Z-Report — Sinkron Periode Atas + Anti Scroll Fatigue) -->
 	<section class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
 		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
 			<div>
-				<h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
-					<Store class="w-4 h-4 text-emerald-600" />
-					Riwayat Pergantian Shift & Tutup Kasir (Z-Report)
-				</h3>
-				<p class="text-xs text-slate-500">
-					Klik nomor shift atau tombol <strong class="text-slate-700">Lihat Detail</strong> untuk audit rincian pengeluaran kasir, metode pembayaran, rekonsiliasi laci & daftar struk shift.
+				<div class="flex items-center gap-2 flex-wrap">
+					<h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5">
+						<Store class="w-4 h-4 text-emerald-600" />
+						Riwayat Pergantian Shift & Tutup Kasir (Z-Report)
+					</h3>
+					<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+						Periode: {getPeriodLabel(data.period)}
+					</span>
+				</div>
+				<p class="text-xs text-slate-500 mt-0.5">
+					Otomatis mengikuti tanggal/periode di atas. Klik <strong class="text-slate-700">Lihat Detail</strong> untuk audit pengeluaran kasir, metode bayar & struk shift.
 				</p>
 			</div>
 
-			<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold gap-0.5 self-start sm:self-auto">
-				<button
-					type="button"
-					onclick={() => (shiftScope = 'ALL')}
-					class="px-3 py-1 rounded-md transition-all cursor-pointer {shiftScope === 'ALL'
-						? 'bg-white text-slate-900 shadow-xs'
-						: 'text-slate-600 hover:text-slate-900'}"
-				>
-					Semua Riwayat ({(data.recentShifts || []).length})
-				</button>
-				<button
-					type="button"
-					onclick={() => (shiftScope = 'TODAY')}
-					class="px-3 py-1 rounded-md transition-all cursor-pointer {shiftScope === 'TODAY'
-						? 'bg-white text-blue-700 shadow-xs'
-						: 'text-slate-600 hover:text-slate-900'}"
-				>
-					Hari Ini ({todayShiftsList.length})
-				</button>
+			<div class="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+				<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold gap-0.5">
+					<a
+						href="?period=daily"
+						class="px-2.5 py-1 rounded-md transition-all {data.period === 'daily'
+							? 'bg-white text-blue-700 shadow-xs'
+							: 'text-slate-600 hover:text-slate-900'}"
+					>
+						Hari Ini
+					</a>
+					<a
+						href="?period=weekly"
+						class="px-2.5 py-1 rounded-md transition-all {data.period === 'weekly'
+							? 'bg-white text-blue-700 shadow-xs'
+							: 'text-slate-600 hover:text-slate-900'}"
+					>
+						7 Hari
+					</a>
+					<a
+						href="?period=all"
+						class="px-2.5 py-1 rounded-md transition-all {data.period === 'all'
+							? 'bg-white text-slate-900 shadow-xs'
+							: 'text-slate-600 hover:text-slate-900'}"
+					>
+						Semua
+					</a>
+				</div>
+				<span class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold font-mono shrink-0">
+					{periodShifts.length} Shift
+				</span>
 			</div>
 		</div>
 
-		{#if displayedShifts.length > 0}
+		{#if periodShifts.length > 0}
 			<!-- Ringkasan Cepat Pergantian Shift -->
 			<div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
 				<div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
@@ -1645,7 +1668,7 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-slate-100">
-						{#each displayedShifts as shift (shift.id || shift.closed_at)}
+						{#each shiftVisibleState.items as shift, shiftIdx (`${shift.id || shift.closed_at || 'shift'}-${shiftIdx}`)}
 							{@const closeType = normalizeShiftCloseType(shift.close_type)}
 							{@const nonCash = (Number(shift.total_qris_sales) || 0) + (Number(shift.total_transfer_sales) || 0)}
 							{@const depositAmt = getShiftRowDepositAmount(shift)}
@@ -1781,13 +1804,45 @@
 					</tfoot>
 				</table>
 			</div>
+
+			{#if periodShifts.length > BI_SHIFT_INITIAL_VISIBLE}
+				<div class="text-center pt-2 border-t border-slate-100">
+					<button
+						type="button"
+						onclick={() => (showAllShifts = !showAllShifts)}
+						class="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline py-1 px-3 rounded cursor-pointer"
+					>
+						{showAllShifts
+							? `Tampilkan Lebih Sedikit (${BI_SHIFT_INITIAL_VISIBLE} Terbaru)`
+							: `Lihat Semua (${periodShifts.length} Shift)`}
+					</button>
+				</div>
+			{/if}
 		{:else}
-			<div class="py-8 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300">
-				<Store class="w-8 h-8 mx-auto text-slate-300 mb-2" />
-				<p class="font-medium">
-					{shiftScope === 'TODAY' ? 'Belum Ada Pergantian Shift Hari Ini' : 'Belum Ada Riwayat Tutup Kasir'}
+			<div class="py-8 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300 space-y-2">
+				<Store class="w-8 h-8 mx-auto text-slate-300" />
+				<p class="font-bold text-slate-700">
+					Belum Ada Pergantian Shift pada Periode {getPeriodLabel(data.period)}
 				</p>
-				<p class="text-xs mt-1">Setiap kasir klik <strong>Ganti / Tutup Shift</strong> di POS, laporannya otomatis masuk ke sini.</p>
+				<p class="text-xs">
+					Setiap kasir klik <strong>Ganti / Tutup Shift</strong> di POS, laporannya otomatis masuk ke sini.
+				</p>
+				{#if data.period === 'daily'}
+					<div class="pt-1 flex items-center justify-center gap-2">
+						<a
+							href="?period=weekly"
+							class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold transition-colors"
+						>
+							Lihat 7 Hari Terakhir
+						</a>
+						<a
+							href="?period=all"
+							class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold transition-colors"
+						>
+							Lihat Semua Riwayat
+						</a>
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</section>
@@ -2032,9 +2087,9 @@
 				<!-- 4. Riwayat Pergantian Shift & Tutup Kasir (Z-Report) -->
 				<div class="mt-6 mb-8">
 					<h3 class="text-xs font-black uppercase tracking-wider text-slate-700 mb-2">
-						4. RIWAYAT PERGANTIAN SHIFT & TUTUP KASIR (Z-REPORT)
+						4. RIWAYAT PERGANTIAN SHIFT & TUTUP KASIR ({getPeriodLabel(data.period).toUpperCase()})
 					</h3>
-					{#if displayedShifts.length > 0}
+					{#if periodShifts.length > 0}
 						<div class="overflow-x-auto">
 							<table class="w-full border-collapse border border-slate-300 text-[10px]">
 								<thead>
@@ -2053,7 +2108,7 @@
 									</tr>
 								</thead>
 								<tbody class="divide-y divide-slate-200 font-mono">
-									{#each displayedShifts as shift (shift.id || shift.closed_at)}
+									{#each periodShifts as shift, pdfShiftIdx (`${shift.id || shift.closed_at || 'shift'}-${pdfShiftIdx}`)}
 										{@const closeType = normalizeShiftCloseType(shift.close_type)}
 										{@const nonCash = (Number(shift.total_qris_sales) || 0) + (Number(shift.total_transfer_sales) || 0)}
 										{@const depositAmt = getShiftRowDepositAmount(shift)}

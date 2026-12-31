@@ -442,6 +442,88 @@ export function formatShiftExpensesSummary(
 	return parts.join(', ');
 }
 
+export const BI_SHIFT_INITIAL_VISIBLE = 10;
+
+/**
+ * Filter daftar riwayat shift berdasarkan periode filter atas BI Dashboard (WIB-accurate).
+ * Dipakai untuk fallback in-memory & unit testing agar konsisten 100% dengan query PostgreSQL.
+ */
+export function filterShiftsByPeriod<T extends { closed_at?: string | Date | null }>(
+	shifts: T[] | null | undefined,
+	options: {
+		period?: string;
+		dateFrom?: string;
+		dateTo?: string;
+		now?: Date;
+	}
+): T[] {
+	const list = Array.isArray(shifts) ? shifts : [];
+	const period = String(options?.period || 'daily').toLowerCase();
+	if (period === 'all') return list;
+
+	const now = options?.now ?? new Date();
+	const todayWibKey = getWibDateKey(now);
+
+	if (period === 'daily') {
+		return list.filter((s) => Boolean(s?.closed_at) && getWibDateKey(s.closed_at as any) === todayWibKey);
+	}
+
+	if (period === 'weekly') {
+		const cutoffMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+		return list.filter((s) => {
+			if (!s?.closed_at) return false;
+			const ms = new Date(s.closed_at as any).getTime();
+			return !isNaN(ms) && ms >= cutoffMs;
+		});
+	}
+
+	if (period === 'monthly') {
+		const currentMonthPrefix = todayWibKey.slice(0, 7); // YYYY-MM in WIB
+		return list.filter((s) => Boolean(s?.closed_at) && getWibDateKey(s.closed_at as any).startsWith(currentMonthPrefix));
+	}
+
+	if (period === 'custom' && options?.dateFrom) {
+		const safeFrom = String(options.dateFrom).replace(/[^0-9-]/g, '').slice(0, 10);
+		const safeTo = options?.dateTo
+			? String(options.dateTo).replace(/[^0-9-]/g, '').slice(0, 10)
+			: todayWibKey;
+		if (!safeFrom) return list;
+		const startKey = safeFrom <= safeTo ? safeFrom : safeTo;
+		const endKey = safeFrom <= safeTo ? safeTo : safeFrom;
+		return list.filter((s) => {
+			if (!s?.closed_at) return false;
+			const key = getWibDateKey(s.closed_at as any);
+			return key >= startKey && key <= endKey;
+		});
+	}
+
+	return list;
+}
+
+/**
+ * Batasi baris shift yang ditampilkan di layar BI Dashboard untuk mencegah scroll fatigue,
+ * sementara ringkasan total tetap dihitung dari seluruh shift pada periode aktif.
+ */
+export function sliceVisibleShifts<T>(
+	shifts: T[] | null | undefined,
+	showAll: boolean,
+	initialLimit: number = BI_SHIFT_INITIAL_VISIBLE
+): { items: T[]; hasMore: boolean; hiddenCount: number } {
+	const list = Array.isArray(shifts) ? shifts : [];
+	if (showAll || list.length <= initialLimit) {
+		return {
+			items: list,
+			hasMore: false,
+			hiddenCount: 0
+		};
+	}
+	return {
+		items: list.slice(0, initialLimit),
+		hasMore: true,
+		hiddenCount: list.length - initialLimit
+	};
+}
+
 /**
  * Menyusun payload Detail Shift lengkap untuk modal audit BI Dashboard (konsisten antara DB & fallback).
  */

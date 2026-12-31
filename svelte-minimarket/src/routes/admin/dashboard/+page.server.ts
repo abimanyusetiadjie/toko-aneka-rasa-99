@@ -67,7 +67,8 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 			slowProductRows,
 			inventoryTotalsRows,
 			inventoryCategoryRows,
-			paymentMethodRows
+			paymentMethodRows,
+			recentShifts
 		] = await Promise.all([
 			// 1. POS Offline Revenue & Count (hanya transaksi COMPLETED)
 			query(`
@@ -255,7 +256,14 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 					  )
 				) pay_summary
 				GROUP BY method
-			`)
+			`),
+			// 11. Riwayat Pergantian Shift & Tutup Kasir sesuai periode/tanggal yang dipilih
+			getDbRecentShifts({
+				period,
+				dateFrom,
+				dateTo,
+				limit: period === 'all' ? 200 : 100
+			})
 		]);
 
 		const posData = (posRows as any)[0] || { pos_revenue: 0, pos_count: 0 };
@@ -445,8 +453,6 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 		// 🍩 Visual 2: Komposisi Metode Pembayaran (Tunai Hijau, Debit Biru, QRIS Orange)
 		// ==========================================
 		const paymentMethods = buildPaymentMethodBreakdown(paymentMethodRows as any[]);
-
-		const recentShifts = await getDbRecentShifts();
 
 		return {
 			period,

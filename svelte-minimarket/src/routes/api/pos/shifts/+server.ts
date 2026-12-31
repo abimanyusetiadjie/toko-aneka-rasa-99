@@ -68,7 +68,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	});
 
 	const shiftRecord = {
-		id: body.id || `shift-${Date.now().toString().slice(-8)}`,
+		id: body.id || `shift-${Date.now().toString().slice(-6)}-${crypto.randomUUID().slice(0, 8)}`,
 		shift_number: shiftNumber,
 		shift_label: shiftLabel,
 		close_type: closeType,

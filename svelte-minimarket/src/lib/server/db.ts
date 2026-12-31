@@ -33,6 +33,7 @@ import {
 } from '../services/shipping-label';
 import {
 	buildShiftDetailSummary,
+	filterShiftsByPeriod,
 	normalizeShiftExpenseItems,
 	type ShiftDetailResponse
 } from '../services/drawer-cash';
@@ -1496,7 +1497,7 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 		Number(shiftData.total_expenses) > 0 ? Number(shiftData.total_expenses) : expensesSum;
 
 	const record = {
-		id: shiftData.id || `shift-${Date.now()}`,
+		id: shiftData.id || `shift-${Date.now().toString().slice(-6)}-${crypto.randomUUID().slice(0, 8)}`,
 		shift_number: shiftNumber,
 		shift_label: (shiftData.shift_label || `Shift ${shiftNumber}`).trim(),
 		close_type: closeType,
@@ -1573,12 +1574,54 @@ export async function saveDbShiftClosing(shiftData: any): Promise<any> {
 	return record;
 }
 
-export async function getDbRecentShifts(): Promise<any[]> {
+export async function getDbRecentShifts(options?: {
+	period?: string;
+	dateFrom?: string;
+	dateTo?: string;
+	limit?: number;
+}): Promise<any[]> {
 	await ensurePosTablesExist();
+	const period = options?.period ? String(options.period).toLowerCase() : undefined;
+	const rowLimit = Math.min(Math.max(Number(options?.limit) || (period === 'all' ? 200 : 50), 1), 200);
+
+	const whereClauses: string[] = [];
+	const params: any[] = [];
+
+	if (period === 'daily') {
+		whereClauses.push(
+			`closed_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta')`
+		);
+	} else if (period === 'weekly') {
+		whereClauses.push(`closed_at >= NOW() - INTERVAL '7 days'`);
+	} else if (period === 'monthly') {
+		whereClauses.push(
+			`closed_at >= (DATE_TRUNC('month', NOW() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta')`
+		);
+	} else if (period === 'custom' && options?.dateFrom) {
+		const rawFrom = String(options.dateFrom).replace(/[^0-9-]/g, '').slice(0, 10);
+		const rawTo = options.dateTo
+			? String(options.dateTo).replace(/[^0-9-]/g, '').slice(0, 10)
+			: new Date().toISOString().slice(0, 10);
+		if (/^\d{4}-\d{2}-\d{2}$/.test(rawFrom)) {
+			const safeTo = /^\d{4}-\d{2}-\d{2}$/.test(rawTo) ? rawTo : rawFrom;
+			const startDate = rawFrom <= safeTo ? rawFrom : safeTo;
+			const endDate = rawFrom <= safeTo ? safeTo : rawFrom;
+			params.push(startDate, endDate);
+			whereClauses.push(
+				`closed_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Jakarta') AND closed_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'Asia/Jakarta')`
+			);
+		}
+	}
+
+	const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+	params.push(rowLimit);
+	const limitPlaceholder = `$${params.length}`;
+
 	try {
 		const client = await pool.connect();
 		try {
-			const res = await client.query(`
+			const res = await client.query(
+				`
 				SELECT
 					id,
 					cashier_name,
@@ -1610,15 +1653,25 @@ export async function getDbRecentShifts(): Promise<any[]> {
 						ELSE 0
 					END AS expenses_count
 				FROM pos_shifts
+				${whereSql}
 				ORDER BY closed_at DESC
-				LIMIT 50
-			`);
+				LIMIT ${limitPlaceholder}
+			`,
+				params
+			);
 			return res.rows;
 		} finally {
 			client.release();
 		}
 	} catch {
-		return [...memoryClosedShifts];
+		const fallback = period
+			? filterShiftsByPeriod(memoryClosedShifts, {
+					period,
+					dateFrom: options?.dateFrom,
+					dateTo: options?.dateTo
+				})
+			: [...memoryClosedShifts];
+		return fallback.slice(0, rowLimit);
 	}
 }
 
