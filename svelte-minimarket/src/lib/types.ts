@@ -47,6 +47,7 @@ export interface Category {
 	name: string;
 	description?: string;
 	shopee_category_id?: number | null;
+	product_count?: number;
 }
 
 export interface User {

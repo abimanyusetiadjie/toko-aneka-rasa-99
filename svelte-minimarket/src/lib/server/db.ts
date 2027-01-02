@@ -37,6 +37,15 @@ import {
 	normalizeShiftExpenseItems,
 	type ShiftDetailResponse
 } from '../services/drawer-cash';
+import {
+	SYSTEM_DEFAULT_CATEGORY_ID,
+	SYSTEM_DEFAULT_CATEGORY_NAME,
+	SYSTEM_DEFAULT_CATEGORY_SLUG,
+	generateUniqueCategorySlug,
+	validateCategoryDeletion,
+	validateCategoryName
+} from '../services/category-manager';
+import type { Category } from '$lib/types';
 
 let dbInitPromise: Promise<void> | null = null;
 
@@ -90,13 +99,30 @@ export async function ensureDatabaseSynced(): Promise<void> {
 					CREATE INDEX IF NOT EXISTS idx_product_units_prod_id ON product_units(product_id);
 				`);
 
-				// 4. Sinkronisasi Kategori Resmi
-				for (const cat of CATEGORIES) {
+				// 4. Sinkronisasi Kategori Awal (HANYA seed 12 kategori jika tabel masih kosong!
+				//    Jangan pernah pakai DO UPDATE agar nama kategori yang diedit Owner tidak tertimpa balik
+				//    dan kategori yang dihapus tidak muncul lagi saat PM2 restart.)
+				const catCountRes = await client
+					.query(`SELECT COUNT(*)::int AS cnt FROM categories`)
+					.catch(() => ({ rows: [{ cnt: 0 }] }));
+				const existingCatCount = Number(catCountRes.rows[0]?.cnt || 0);
+
+				if (existingCatCount === 0) {
+					for (const cat of CATEGORIES) {
+						await client.query(
+							`INSERT INTO categories (id, slug, name)
+							 VALUES ($1, $2, $3)
+							 ON CONFLICT (id) DO NOTHING`,
+							[cat.id, cat.slug, cat.name]
+						).catch(() => {});
+					}
+				} else {
+					// Pastikan kategori cadangan sistem 'Umum' selalu ada tanpa mengubah namanya jika sudah ada
 					await client.query(
 						`INSERT INTO categories (id, slug, name)
 						 VALUES ($1, $2, $3)
-						 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, slug = EXCLUDED.slug`,
-						[cat.id, cat.slug, cat.name]
+						 ON CONFLICT (id) DO NOTHING`,
+						[SYSTEM_DEFAULT_CATEGORY_ID, SYSTEM_DEFAULT_CATEGORY_SLUG, SYSTEM_DEFAULT_CATEGORY_NAME]
 					).catch(() => {});
 				}
 
@@ -701,7 +727,13 @@ function executeInMemoryFallback<T>(text: string, params: any[] = []): T[] {
 
 	// 2. SELECT categories
 	if (sql.includes('FROM categories')) {
-		return memoryCategories as any;
+		if (sql.includes('WHERE id = $1')) {
+			const found = memoryCategories.find((c) => String(c.id) === String(params[0]));
+			return found ? ([found] as any) : [];
+		}
+		return [...memoryCategories].sort((a, b) =>
+			String(a.name).localeCompare(String(b.name), 'id', { sensitivity: 'base' })
+		) as any;
 	}
 
 	// 3. SELECT stock_movements
@@ -2279,6 +2311,366 @@ export async function deleteDbShippingLabel(id: string): Promise<boolean> {
 	} catch (err: any) {
 		if (!isDbOfflineError(err)) throw err;
 		return true;
+	}
+}
+
+// ==============================================================================
+// MASTER CATEGORY MANAGEMENT (Owner-Only, Atomic PostgreSQL + Memory Fallback)
+// ==============================================================================
+
+function listMemoryCategoriesWithCounts(): Category[] {
+	const activeCountMap = new Map<string, number>();
+	for (const p of memoryProducts as any[]) {
+		if (p.is_active === false) continue;
+		const cid = String(p.category_id || SYSTEM_DEFAULT_CATEGORY_ID);
+		activeCountMap.set(cid, (activeCountMap.get(cid) || 0) + 1);
+	}
+
+	return [...memoryCategories]
+		.map((c) => ({
+			id: String(c.id),
+			slug: c.slug,
+			name: String(c.name),
+			product_count: activeCountMap.get(String(c.id)) || 0
+		}))
+		.sort((a, b) => a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }));
+}
+
+export async function listDbCategoriesWithCounts(): Promise<Category[]> {
+	await ensureDatabaseSynced().catch(() => {});
+	try {
+		const client = await pool.connect();
+		try {
+			const res = await client.query(`
+				SELECT
+					c.id,
+					c.slug,
+					c.name,
+					COUNT(p.id) FILTER (WHERE p.is_active = true OR p.is_active IS NULL)::int AS product_count
+				FROM categories c
+				LEFT JOIN products p ON p.category_id = c.id
+				GROUP BY c.id, c.slug, c.name
+				ORDER BY c.name ASC
+			`);
+			return (res.rows || []).map((row: any) => ({
+				id: String(row.id),
+				slug: row.slug ? String(row.slug) : undefined,
+				name: String(row.name),
+				product_count: Number(row.product_count || 0)
+			}));
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (!isDbOfflineError(err)) throw err;
+		return listMemoryCategoriesWithCounts();
+	}
+}
+
+export async function createDbCategory(
+	rawName: string
+): Promise<{ success: true; category: Category } | { success: false; message: string }> {
+	await ensureDatabaseSynced().catch(() => {});
+	try {
+		const client = await pool.connect();
+		try {
+			const existingRes = await client.query(`SELECT id, slug, name FROM categories`);
+			const existing = (existingRes.rows || []).map((r: any) => ({
+				id: String(r.id),
+				slug: String(r.slug || ''),
+				name: String(r.name || '')
+			}));
+
+			const check = validateCategoryName(rawName, existing);
+			if (!check.valid) {
+				return { success: false, message: check.error };
+			}
+
+			const newId = crypto.randomUUID();
+			const uniqueSlug = generateUniqueCategorySlug(
+				check.normalizedName,
+				existing.map((c) => c.slug)
+			);
+
+			const insertRes = await client.query(
+				`INSERT INTO categories (id, slug, name)
+				 VALUES ($1, $2, $3)
+				 RETURNING id, slug, name`,
+				[newId, uniqueSlug, check.normalizedName]
+			);
+			const row = insertRes.rows[0];
+			const created: Category = {
+				id: String(row.id),
+				slug: String(row.slug),
+				name: String(row.name),
+				product_count: 0
+			};
+
+			if (!memoryCategories.some((c) => String(c.id) === String(created.id))) {
+				memoryCategories.push({ id: String(created.id), slug: created.slug || uniqueSlug, name: created.name });
+			}
+
+			return { success: true, category: created };
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (isDbOfflineError(err)) {
+			const check = validateCategoryName(rawName, memoryCategories);
+			if (!check.valid) {
+				return { success: false, message: check.error };
+			}
+			const newId = crypto.randomUUID();
+			const uniqueSlug = generateUniqueCategorySlug(
+				check.normalizedName,
+				memoryCategories.map((c) => c.slug || '')
+			);
+			const created = { id: newId, slug: uniqueSlug, name: check.normalizedName };
+			memoryCategories.push(created);
+			return { success: true, category: { ...created, product_count: 0 } };
+		}
+		if (err?.code === '23505') {
+			return { success: false, message: 'Nama atau slug kategori sudah terdaftar. Gunakan nama lain.' };
+		}
+		return { success: false, message: 'Gagal menambahkan kategori: ' + (err?.message || 'Kesalahan database') };
+	}
+}
+
+export async function updateDbCategory(
+	id: string,
+	rawName: string
+): Promise<{ success: true; category: Category; previousName: string } | { success: false; message: string }> {
+	await ensureDatabaseSynced().catch(() => {});
+	const targetId = String(id || '').trim();
+	if (!targetId) {
+		return { success: false, message: 'ID kategori tidak valid.' };
+	}
+
+	try {
+		const client = await pool.connect();
+		try {
+			const existingRes = await client.query(`SELECT id, slug, name FROM categories`);
+			const existing = (existingRes.rows || []).map((r: any) => ({
+				id: String(r.id),
+				slug: String(r.slug || ''),
+				name: String(r.name || '')
+			}));
+
+			const current = existing.find((c) => c.id === targetId);
+			if (!current) {
+				return { success: false, message: 'Kategori tidak ditemukan.' };
+			}
+
+			const check = validateCategoryName(rawName, existing, targetId);
+			if (!check.valid) {
+				return { success: false, message: check.error };
+			}
+
+			const otherSlugs = existing.filter((c) => c.id !== targetId).map((c) => c.slug);
+			const uniqueSlug = generateUniqueCategorySlug(check.normalizedName, otherSlugs);
+
+			const updateRes = await client.query(
+				`UPDATE categories
+				 SET name = $1, slug = $2
+				 WHERE id = $3
+				 RETURNING id, slug, name`,
+				[check.normalizedName, uniqueSlug, targetId]
+			);
+
+			const row = updateRes.rows[0];
+			const updated: Category = {
+				id: String(row.id),
+				slug: String(row.slug),
+				name: String(row.name)
+			};
+
+			// Sinkronkan state memory fallback
+			const memCat = memoryCategories.find((c) => String(c.id) === targetId);
+			if (memCat) {
+				memCat.name = updated.name;
+				memCat.slug = updated.slug || uniqueSlug;
+			}
+			for (const p of memoryProducts as any[]) {
+				if (String(p.category_id) === targetId) {
+					p.category_name = updated.name;
+				}
+			}
+
+			return { success: true, category: updated, previousName: current.name };
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (isDbOfflineError(err)) {
+			const current = memoryCategories.find((c) => String(c.id) === targetId);
+			if (!current) {
+				return { success: false, message: 'Kategori tidak ditemukan.' };
+			}
+			const check = validateCategoryName(rawName, memoryCategories, targetId);
+			if (!check.valid) {
+				return { success: false, message: check.error };
+			}
+			const previousName = current.name;
+			const otherSlugs = memoryCategories.filter((c) => String(c.id) !== targetId).map((c) => c.slug || '');
+			const uniqueSlug = generateUniqueCategorySlug(check.normalizedName, otherSlugs);
+			current.name = check.normalizedName;
+			current.slug = uniqueSlug;
+			for (const p of memoryProducts as any[]) {
+				if (String(p.category_id) === targetId) {
+					p.category_name = current.name;
+				}
+			}
+			return {
+				success: true,
+				category: { id: String(current.id), slug: current.slug, name: current.name },
+				previousName
+			};
+		}
+		if (err?.code === '23505') {
+			return { success: false, message: 'Nama atau slug kategori sudah dipakai kategori lain.' };
+		}
+		return { success: false, message: 'Gagal memperbarui kategori: ' + (err?.message || 'Kesalahan database') };
+	}
+}
+
+export async function deleteDbCategoryWithMigration(
+	id: string,
+	targetCategoryId?: string | null
+): Promise<
+	| {
+			success: true;
+			deletedName: string;
+			targetName: string;
+			movedActiveCount: number;
+			movedTotalCount: number;
+	  }
+	| { success: false; message: string }
+> {
+	await ensureDatabaseSynced().catch(() => {});
+	const sourceId = String(id || '').trim();
+	if (!sourceId) {
+		return { success: false, message: 'ID kategori tidak valid.' };
+	}
+
+	try {
+		const client = await pool.connect();
+		try {
+			await client.query('BEGIN');
+
+			const catsRes = await client.query(`SELECT id, slug, name FROM categories FOR UPDATE`);
+			const existing = (catsRes.rows || []).map((r: any) => ({
+				id: String(r.id),
+				slug: String(r.slug || ''),
+				name: String(r.name || '')
+			}));
+
+			const countsRes = await client.query(
+				`SELECT
+					COUNT(*) FILTER (WHERE is_active = true OR is_active IS NULL)::int AS active_cnt,
+					COUNT(*)::int AS total_cnt
+				 FROM products
+				 WHERE category_id = $1`,
+				[sourceId]
+			);
+			const activeProductCount = Number(countsRes.rows[0]?.active_cnt || 0);
+			const totalProductCount = Number(countsRes.rows[0]?.total_cnt || 0);
+
+			const validation = validateCategoryDeletion({
+				categoryId: sourceId,
+				targetCategoryId,
+				categories: existing,
+				activeProductCount,
+				totalProductCount
+			});
+
+			if (!validation.valid) {
+				await client.query('ROLLBACK');
+				return { success: false, message: validation.error };
+			}
+
+			const targetId = String(validation.target.id);
+
+			// Pindahkan SELURUH produk (aktif + soft-deleted) ke kategori tujuan dalam 1 transaksi atomik
+			// agar constraint ON DELETE RESTRICT tidak pernah gagal dan tidak ada produk yatim.
+			const moveRes = await client.query(
+				`UPDATE products
+				 SET category_id = $1, updated_at = NOW()
+				 WHERE category_id = $2`,
+				[targetId, sourceId]
+			);
+			const movedTotalCount = Number(moveRes.rowCount || 0);
+
+			await client.query(`DELETE FROM categories WHERE id = $1`, [sourceId]);
+			await client.query('COMMIT');
+
+			// Sinkronkan memory fallback
+			for (const p of memoryProducts as any[]) {
+				if (String(p.category_id) === sourceId) {
+					p.category_id = targetId;
+					p.category_name = validation.target.name;
+				}
+			}
+			memoryCategories = memoryCategories.filter((c) => String(c.id) !== sourceId);
+
+			return {
+				success: true,
+				deletedName: validation.source.name,
+				targetName: validation.target.name,
+				movedActiveCount: activeProductCount,
+				movedTotalCount
+			};
+		} catch (txErr: any) {
+			try {
+				await client.query('ROLLBACK');
+			} catch {}
+			throw txErr;
+		} finally {
+			client.release();
+		}
+	} catch (err: any) {
+		if (isDbOfflineError(err)) {
+			const activeProductCount = (memoryProducts as any[]).filter(
+				(p) => String(p.category_id) === sourceId && p.is_active !== false
+			).length;
+			const totalProductCount = (memoryProducts as any[]).filter(
+				(p) => String(p.category_id) === sourceId
+			).length;
+
+			const validation = validateCategoryDeletion({
+				categoryId: sourceId,
+				targetCategoryId,
+				categories: memoryCategories,
+				activeProductCount,
+				totalProductCount
+			});
+
+			if (!validation.valid) {
+				return { success: false, message: validation.error };
+			}
+
+			const targetId = String(validation.target.id);
+			let movedTotalCount = 0;
+			for (const p of memoryProducts as any[]) {
+				if (String(p.category_id) === sourceId) {
+					p.category_id = targetId;
+					p.category_name = validation.target.name;
+					movedTotalCount += 1;
+				}
+			}
+			memoryCategories = memoryCategories.filter((c) => String(c.id) !== sourceId);
+
+			return {
+				success: true,
+				deletedName: validation.source.name,
+				targetName: validation.target.name,
+				movedActiveCount: activeProductCount,
+				movedTotalCount
+			};
+		}
+		return {
+			success: false,
+			message: 'Gagal menghapus kategori secara aman: ' + (err?.message || 'Kesalahan database')
+		};
 	}
 }
 

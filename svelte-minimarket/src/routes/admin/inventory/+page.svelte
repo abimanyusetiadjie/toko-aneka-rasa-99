@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Plus, Edit2, Trash2, CheckCircle2, AlertCircle, Package, Truck, History, Search, Printer } from 'lucide-svelte';
+	import { Plus, Edit2, Trash2, CheckCircle2, AlertCircle, Package, Truck, History, Search, Printer, FolderCog } from 'lucide-svelte';
 	import LowStockPrintModal from '$lib/components/LowStockPrintModal.svelte';
+	import CategoryManagerModal from '$lib/components/CategoryManagerModal.svelte';
 	import { LOW_STOCK_DEFAULT_MAX, isLowStockProduct } from '$lib/services/low-stock-report';
 	import type { Product } from '$lib/types';
 
@@ -15,8 +16,19 @@
 	let showEditModal = $state(false);
 	let showRestockModal = $state(false);
 	let showLowStockPrintModal = $state(false);
+	let showCategoryModal = $state(false);
 	let editItem = $state<Product | null>(null);
 	let restockItem = $state<Product | null>(null);
+
+	// Jika kategori yang sedang difilter di layar baru saja dihapus Owner, otomatis kembali ke 'ALL'
+	$effect(() => {
+		if (
+			selectedCategory !== 'ALL' &&
+			!(data.categories || []).some((c) => String(c.id) === selectedCategory)
+		) {
+			selectedCategory = 'ALL';
+		}
+	});
 
 	let lowStockTotalCount = $derived(
 		data.products.filter((p) => isLowStockProduct(p, LOW_STOCK_DEFAULT_MAX)).length
@@ -63,7 +75,7 @@
 		<div>
 			<div class="flex items-center gap-2 mb-1 flex-wrap">
 				<span class="text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">MODUL GUDANG</span>
-				<span class="text-xs text-slate-500 font-mono">Master Inventory & Satuan</span>
+				<span class="text-xs text-slate-500 font-mono">Master Inventory, Kategori &amp; Satuan</span>
 			</div>
 			<h2 class="text-xl sm:text-2xl font-black text-slate-900 flex items-center gap-2">
 				<Package class="w-6 h-6 text-blue-600" />
@@ -90,6 +102,18 @@
 				<span>Kirim Barang (Label)</span>
 			</a>
 
+			{#if data.isOwner}
+				<button
+					type="button"
+					onclick={() => (showCategoryModal = true)}
+					class="flex-1 sm:flex-initial bg-white hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-300 hover:border-blue-300 px-3.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-2xs active:scale-95 cursor-pointer"
+					title="Kelola master kategori (Khusus Owner)"
+				>
+					<FolderCog class="w-4 h-4 text-blue-600" />
+					<span>Kategori ({data.categories.length})</span>
+				</button>
+			{/if}
+
 			<button
 				onclick={() => (showAddModal = true)}
 				class="flex-1 sm:flex-initial bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
@@ -108,7 +132,7 @@
 		</div>
 	{/if}
 
-	{#if form?.message}
+	{#if form?.message && !(showCategoryModal && (form as any)?.categoryAction)}
 		<div class="p-3.5 rounded-lg text-xs font-semibold flex items-center gap-2 {form.success ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-red-50 border border-red-200 text-red-800'}">
 			{#if form.success}
 				<CheckCircle2 class="w-4 h-4 text-emerald-600" />
@@ -501,3 +525,12 @@
 	initialCategoryId={selectedCategory}
 	onClose={() => (showLowStockPrintModal = false)}
 />
+
+<!-- Modal Kelola Master Kategori (Khusus Owner) -->
+{#if data.isOwner}
+	<CategoryManagerModal
+		open={showCategoryModal}
+		categories={data.categories}
+		onClose={() => (showCategoryModal = false)}
+	/>
+{/if}

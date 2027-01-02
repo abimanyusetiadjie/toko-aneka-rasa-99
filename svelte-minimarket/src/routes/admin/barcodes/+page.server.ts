@@ -63,11 +63,12 @@ export const actions: Actions = {
 			const usedBarcodes = new Set<string>();
 			const categorySeqMap: Record<string, number> = {};
 
-			// Pastikan Amplang selalu ke CEMILAN (700314)
+			// Pastikan Amplang selalu ke CEMILAN (700314) jika kategori CEMILAN masih tersedia
 			await query(`
 				UPDATE products 
 				SET category_id = '60c489bd-d317-4d28-8bad-f24e8e732fc2', barcode = '700314' 
-				WHERE LOWER(name) LIKE '%amplang%' OR UPPER(sku) LIKE '%AMP%'
+				WHERE (LOWER(name) LIKE '%amplang%' OR UPPER(sku) LIKE '%AMP%')
+				  AND EXISTS (SELECT 1 FROM categories WHERE id = '60c489bd-d317-4d28-8bad-f24e8e732fc2')
 			`).catch(() => {});
 			await query(`
 				UPDATE product_units 

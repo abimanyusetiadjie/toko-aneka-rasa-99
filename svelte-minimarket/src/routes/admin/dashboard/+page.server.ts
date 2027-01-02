@@ -174,15 +174,15 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 			query(`
 				SELECT 
 					p.name as product_name,
-					c.name as category_name,
+					COALESCE(c.name, 'Umum') as category_name,
 					COALESCE(SUM(td.qty), 0)::int as qty_sold,
 					COALESCE(SUM(td.subtotal), 0)::float as total_sales
 				FROM transaction_details td
 				JOIN products p ON td.product_id = p.id
-				JOIN categories c ON p.category_id = c.id
+				LEFT JOIN categories c ON p.category_id = c.id
 				JOIN transactions t ON td.transaction_id = t.id
 				WHERE t.status = 'COMPLETED' ${txFilterSql}
-				GROUP BY p.name, c.name
+				GROUP BY p.name, COALESCE(c.name, 'Umum')
 				ORDER BY total_sales DESC
 				LIMIT 5
 			`),
@@ -379,15 +379,15 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 			const allTimeTop = await query(`
 				SELECT 
 					p.name as product_name,
-					c.name as category_name,
+					COALESCE(c.name, 'Umum') as category_name,
 					COALESCE(SUM(td.qty), 0)::int as qty_sold,
 					COALESCE(SUM(td.subtotal), 0)::float as total_sales
 				FROM transaction_details td
 				JOIN products p ON td.product_id = p.id
-				JOIN categories c ON p.category_id = c.id
+				LEFT JOIN categories c ON p.category_id = c.id
 				JOIN transactions t ON td.transaction_id = t.id
 				WHERE t.status = 'COMPLETED'
-				GROUP BY p.name, c.name
+				GROUP BY p.name, COALESCE(c.name, 'Umum')
 				ORDER BY total_sales DESC
 				LIMIT 5
 			`);
@@ -403,11 +403,11 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 				const catalogProducts = await query(`
 					SELECT 
 						p.name as product_name,
-						c.name as category_name,
+						COALESCE(c.name, 'Umum') as category_name,
 						1 as qty_sold,
 						p.price::float as total_sales
 					FROM products p
-					JOIN categories c ON p.category_id = c.id
+					LEFT JOIN categories c ON p.category_id = c.id
 					WHERE p.is_active = true
 					ORDER BY p.price DESC
 					LIMIT 10
