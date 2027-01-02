@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Plus, Edit2, Trash2, CheckCircle2, AlertCircle, Package, Truck, ClipboardCheck, History, Search } from 'lucide-svelte';
+	import { Plus, Edit2, Trash2, CheckCircle2, AlertCircle, Package, Truck, History, Search, Printer } from 'lucide-svelte';
+	import LowStockPrintModal from '$lib/components/LowStockPrintModal.svelte';
+	import { LOW_STOCK_DEFAULT_MAX, isLowStockProduct } from '$lib/services/low-stock-report';
 	import type { Product } from '$lib/types';
 
 	let { data, form } = $props();
@@ -12,8 +14,13 @@
 	let showAddModal = $state(false);
 	let showEditModal = $state(false);
 	let showRestockModal = $state(false);
+	let showLowStockPrintModal = $state(false);
 	let editItem = $state<Product | null>(null);
 	let restockItem = $state<Product | null>(null);
+
+	let lowStockTotalCount = $derived(
+		data.products.filter((p) => isLowStockProduct(p, LOW_STOCK_DEFAULT_MAX)).length
+	);
 
 	let filteredProducts = $derived(
 		data.products.filter((p) => {
@@ -22,7 +29,7 @@
 				(p.barcode && p.barcode.includes(searchQuery)) ||
 				(p.sku && p.sku.toLowerCase().includes(searchQuery.toLowerCase()));
 			const matchCategory = selectedCategory === 'ALL' || String(p.category_id) === selectedCategory;
-			const matchLowStock = !filterLowStock || p.stock < 5;
+			const matchLowStock = !filterLowStock || isLowStockProduct(p, LOW_STOCK_DEFAULT_MAX);
 			return matchSearch && matchCategory && matchLowStock;
 		})
 	);
@@ -46,7 +53,11 @@
 	}
 </script>
 
-<div class="p-4 sm:p-6 lg:p-8 space-y-5 max-w-7xl mx-auto w-full">
+<svelte:head>
+	<title>Katalog Master Produk &amp; Stok - Toko Aneka Rasa 99</title>
+</svelte:head>
+
+<div class="p-4 sm:p-6 lg:p-8 space-y-5 max-w-7xl mx-auto w-full print:hidden">
 	<!-- Header -->
 	<header class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 pb-4 border-b border-slate-200">
 		<div>
@@ -120,7 +131,7 @@
 			/>
 		</div>
 
-		<div class="flex items-center gap-2 text-xs w-full sm:w-auto">
+		<div class="flex items-center gap-2 text-xs w-full sm:w-auto flex-wrap">
 			<select
 				bind:value={selectedCategory}
 				class="flex-1 sm:flex-initial bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-600 text-slate-700 font-medium"
@@ -132,10 +143,28 @@
 			</select>
 
 			<button
+				type="button"
 				onclick={() => (filterLowStock = !filterLowStock)}
-				class="px-3 py-2 rounded-lg border font-semibold transition-colors shrink-0 {filterLowStock ? 'bg-red-600 text-white border-red-600' : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'}"
+				class="px-3 py-2 rounded-lg border font-semibold transition-colors shrink-0 cursor-pointer flex items-center gap-1.5 {filterLowStock ? 'bg-red-600 text-white border-red-600' : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'}"
+				title="Tampilkan barang dengan stok 0 sampai 5"
 			>
-				⚠️ Stok &lt;5
+				<span>⚠️ Stok ≤5</span>
+				<span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold {filterLowStock ? 'bg-white/20 text-white' : 'bg-red-100 text-red-700'}">
+					{lowStockTotalCount}
+				</span>
+			</button>
+
+			<button
+				type="button"
+				onclick={() => (showLowStockPrintModal = true)}
+				class="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 shadow-2xs active:scale-95"
+				title="Cetak A4 atau salin ke WA daftar barang stok 0–5 per kategori"
+			>
+				<Printer class="w-3.5 h-3.5 text-amber-700" />
+				<span>Cetak Stok ≤5</span>
+				<span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-red-600 text-white">
+					{lowStockTotalCount}
+				</span>
 			</button>
 		</div>
 	</div>
@@ -179,7 +208,7 @@
 								{formatCurrency(p.selling_price || p.base_hpp * 1.25)}
 							</td>
 							<td class="py-3 px-4 text-center">
-								<span class="px-2.5 py-0.5 rounded-full font-bold text-[11px] font-mono {p.stock < 5 ? 'bg-red-100 text-red-800 border border-red-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}">
+								<span class="px-2.5 py-0.5 rounded-full font-bold text-[11px] font-mono {Number(p.stock) <= 0 ? 'bg-red-100 text-red-800 border border-red-300' : Number(p.stock) <= LOW_STOCK_DEFAULT_MAX ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}">
 									{p.stock} {p.base_unit || 'Pcs'}
 								</span>
 							</td>
@@ -230,7 +259,7 @@
 
 <!-- Modal Restock -->
 {#if showRestockModal && restockItem}
-	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
+	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 print:hidden">
 		<div class="pos-panel bg-white border-slate-300 w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl">
 			<div class="flex justify-between items-center pb-2 border-b border-slate-200">
 				<h3 class="font-bold text-slate-900 text-sm">Restock Barang Masuk: {restockItem.name}</h3>
@@ -285,7 +314,7 @@
 
 <!-- Modal Tambah & Edit Produk -->
 {#if showAddModal}
-	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
+	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 print:hidden">
 		<div class="pos-panel bg-white border-slate-300 w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl">
 			<div class="flex justify-between items-center pb-2 border-b border-slate-200">
 				<h3 class="font-bold text-slate-900 text-sm">Tambah Produk Baru</h3>
@@ -372,7 +401,7 @@
 {/if}
 
 {#if showEditModal && editItem}
-	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
+	<div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4 print:hidden">
 		<div class="pos-panel bg-white border-slate-300 w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-2xl">
 			<div class="flex justify-between items-center pb-2 border-b border-slate-200">
 				<h3 class="font-bold text-slate-900 text-sm">Edit Data Produk</h3>
@@ -461,3 +490,14 @@
 		</div>
 	</div>
 {/if}
+
+<!-- Modal Cetak Daftar Stok Menipis (<= 5) Per Kategori (A4 + Salin WA) -->
+<LowStockPrintModal
+	open={showLowStockPrintModal}
+	products={data.products}
+	categories={data.categories}
+	isOwner={data.isOwner}
+	userName={data.user?.full_name || ''}
+	initialCategoryId={selectedCategory}
+	onClose={() => (showLowStockPrintModal = false)}
+/>

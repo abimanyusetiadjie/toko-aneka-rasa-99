@@ -381,7 +381,7 @@
 	<main class="flex-1 flex flex-col overflow-y-auto min-w-0 bg-slate-100 print:overflow-visible print:h-auto print:block print:bg-white relative">
 		<!-- Real-Time Floating Notification Toast -->
 		{#if realtimeToast}
-			<div class="fixed top-4 right-4 z-50 max-w-sm bg-slate-900 text-white p-3.5 rounded-xl shadow-2xl border border-emerald-500/60 flex items-center gap-3 animate-pulse transition-all">
+			<div class="fixed top-4 right-4 z-50 max-w-sm bg-slate-900 text-white p-3.5 rounded-xl shadow-2xl border border-emerald-500/60 flex items-center gap-3 animate-pulse transition-all print:hidden">
 				<div class="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/30">
 					<Zap class="w-4 h-4" />
 				</div>
