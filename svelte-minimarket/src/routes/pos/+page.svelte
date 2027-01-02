@@ -961,11 +961,14 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	}
 
 
-	// Quick Pick Catalog State (Instan dari Memori + Sinkronisasi Latar Belakang)
+	// Quick Pick Catalog State (Instan 0ms dari SSR + localStorage Persisten + Sinkronisasi Latar Belakang)
 	let showCatalogModal = $state(false);
 	let catalogSearch = $state('');
 	let catalogSearchInput = $state<HTMLInputElement | null>(null);
-	let catalogProducts = $state<QuickCatalogProduct[]>([]);
+	let catalogOverride = $state<QuickCatalogProduct[] | null>(null);
+	let catalogProducts = $derived<QuickCatalogProduct[]>(
+		catalogOverride ?? ((data?.initialCatalog as QuickCatalogProduct[]) || [])
+	);
 	let isLoadingCatalog = $state(false);
 	let isRefreshingCatalog = $state(false);
 	let catalogLastFetchedAt = $state(0);
@@ -973,12 +976,15 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	let catalogVisibleLimit = $state(POS_CATALOG_INITIAL_VISIBLE);
 	let catalogFetchInflight: Promise<void> | null = null;
 	let catalogSseRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+	let startupShiftsTimer: ReturnType<typeof setTimeout> | null = null;
+	let startupReceiptsTimer: ReturnType<typeof setTimeout> | null = null;
+	let startupSseTimer: ReturnType<typeof setTimeout> | null = null;
 	let posSseSource: EventSource | null = null;
 	let isPosSseConnected = $state(false);
 
 	function persistCatalogSnapshot(items: QuickCatalogProduct[], updatedAt = Date.now()) {
 		if (typeof window === 'undefined') return;
-		writeCatalogSnapshot(items, window.sessionStorage, updatedAt);
+		writeCatalogSnapshot(items, window.localStorage, updatedAt);
 	}
 
 	async function fetchCatalog(options?: { silent?: boolean; force?: boolean }) {
@@ -1001,7 +1007,7 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				if (!res.ok) return;
 				const data = await res.json();
 				if (Array.isArray(data.products)) {
-					catalogProducts = data.products;
+					catalogOverride = data.products;
 					catalogLastFetchedAt = Date.now();
 					catalogDirty = false;
 					persistCatalogSnapshot(data.products, catalogLastFetchedAt);
@@ -1607,8 +1613,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				// Kurangi stok di katalog lokal & siarkan event ke tab lain
 				const soldOfflineItems = $cart.map((i) => ({ productId: i.id, baseQty: i.qty }));
 				deductLocalStock(soldOfflineItems, offlineReceipt);
-				catalogProducts = deductCatalogStockInMemory(catalogProducts, soldOfflineItems);
-				persistCatalogSnapshot(catalogProducts, catalogLastFetchedAt || Date.now());
+				const nextOfflineCatalog = deductCatalogStockInMemory(catalogProducts, soldOfflineItems);
+				catalogOverride = nextOfflineCatalog;
+				persistCatalogSnapshot(nextOfflineCatalog, catalogLastFetchedAt || Date.now());
 
 				const offlineSnapshot = buildReceiptSnapshot(offlineReceipt);
 				localSessionReceipts = [offlineSnapshot, ...localSessionReceipts];
@@ -1671,8 +1678,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 			// Kurangi stok di katalog lokal kasir & broadcast ke tab admin
 			const soldOnlineItems = $cart.map((i) => ({ productId: i.id, baseQty: i.qty }));
 			deductLocalStock(soldOnlineItems, data.receipt_number);
-			catalogProducts = deductCatalogStockInMemory(catalogProducts, soldOnlineItems);
-			persistCatalogSnapshot(catalogProducts, catalogLastFetchedAt || Date.now());
+			const nextOnlineCatalog = deductCatalogStockInMemory(catalogProducts, soldOnlineItems);
+			catalogOverride = nextOnlineCatalog;
+			persistCatalogSnapshot(nextOnlineCatalog, catalogLastFetchedAt || Date.now());
 
 			// Siapkan snapshot struk lengkap SEBELUM resetCart agar metode/pembayaran tetap akurat
 			const receiptSnapshot = buildReceiptSnapshot(data.receipt_number);
@@ -1818,15 +1826,6 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 	onMount(() => {
 		barcodeInput?.focus();
 
-		// Muat profil toko terbaru untuk header/info struk 80mm & siapkan listener afterprint
-		fetch('/api/pos/receipts/today', { cache: 'no-store' })
-			.then((r) => (r.ok ? r.json() : null))
-			.then((payload) => {
-				if (payload?.store) receiptStoreMeta = payload.store;
-				if (Array.isArray(payload?.receipts)) todayReceiptsList = payload.receipts;
-			})
-			.catch(() => {});
-
 		const handleAfterPrint = () => {
 			isPrintingReceipt = false;
 			isPrintingClosing = false;
@@ -1897,31 +1896,54 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 				console.error('Error reading localStorage shift data', e);
 			}
 
-			// Sinkronkan jumlah shift hari ini dari database agar nomor Shift 1, Shift 2, ... selalu konsisten
-			fetch('/api/pos/shifts', { cache: 'no-store' })
-				.then((r) => (r.ok ? r.json() : null))
-				.then((payload) => {
-					if (payload && typeof payload.today_closed_count === 'number') {
-						const savedShiftDate = localStorage.getItem('aneka_pos_shift_date');
-						const savedShiftNum = Number(localStorage.getItem('aneka_pos_shift_number') || '1');
-						activeShiftNumber = resolveNextShiftNumber({
-							savedDateKey: savedShiftDate,
-							savedShiftNumber: savedShiftNum,
-							todayClosedShiftCount: payload.today_closed_count
-						});
-					}
-				})
-				.catch(() => {});
-
-			// Hydrate instan katalog dari sessionStorage (jika tersedia) agar F7 langsung terbuka 0ms
-			const cachedSnap = readCatalogSnapshot(window.sessionStorage);
-			if (cachedSnap && cachedSnap.products.length > 0) {
-				catalogProducts = cachedSnap.products;
-				catalogLastFetchedAt = cachedSnap.updatedAt;
+			// Katalog Cepat 0ms: jika SSR sudah membawa katalog segar dari RAM VPS, simpan langsung ke localStorage
+			// tanpa menembak request /api/pos/products lagi saat startup!
+			const ssrCatalog = Array.isArray(data?.initialCatalog) ? (data.initialCatalog as QuickCatalogProduct[]) : [];
+			if (ssrCatalog.length > 0) {
+				const syncedAt = Number(data?.initialCatalogFetchedAt) || Date.now();
+				catalogLastFetchedAt = syncedAt;
+				catalogDirty = false;
+				persistCatalogSnapshot(ssrCatalog, syncedAt);
+			} else {
+				// Fallback jika SSR kosong: hydrate instan dari localStorage persisten (atau sessionStorage lama)
+				const cachedSnap =
+					readCatalogSnapshot(window.localStorage) || readCatalogSnapshot(window.sessionStorage);
+				if (cachedSnap && cachedSnap.products.length > 0) {
+					catalogOverride = cachedSnap.products;
+					catalogLastFetchedAt = cachedSnap.updatedAt;
+				}
+				void fetchCatalog({ silent: catalogProducts.length > 0 });
 			}
 
-			// Sinkronkan seluruh katalog produk dari database VPS di latar belakang
-			void fetchCatalog({ silent: catalogProducts.length > 0 });
+			// Tunda ringan request sekunder agar tidak berebut jalur HTTP/1.1 saat halaman kasir baru dibuka
+			startupShiftsTimer = setTimeout(() => {
+				startupShiftsTimer = null;
+				fetch('/api/pos/shifts', { cache: 'no-store' })
+					.then((r) => (r.ok ? r.json() : null))
+					.then((payload) => {
+						if (payload && typeof payload.today_closed_count === 'number') {
+							const savedShiftDate = localStorage.getItem('aneka_pos_shift_date');
+							const savedShiftNum = Number(localStorage.getItem('aneka_pos_shift_number') || '1');
+							activeShiftNumber = resolveNextShiftNumber({
+								savedDateKey: savedShiftDate,
+								savedShiftNumber: savedShiftNum,
+								todayClosedShiftCount: payload.today_closed_count
+							});
+						}
+					})
+					.catch(() => {});
+			}, 250);
+
+			startupReceiptsTimer = setTimeout(() => {
+				startupReceiptsTimer = null;
+				fetch('/api/pos/receipts/today', { cache: 'no-store' })
+					.then((r) => (r.ok ? r.json() : null))
+					.then((payload) => {
+						if (payload?.store) receiptStoreMeta = payload.store;
+						if (Array.isArray(payload?.receipts)) todayReceiptsList = payload.receipts;
+					})
+					.catch(() => {});
+			}, 600);
 		}
 
 		// Bersihkan keranjang otomatis jika ada sisa data dummy / non-UUID dari sesi lama
@@ -1940,72 +1962,75 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		// Initialize idle timer
 		resetIdleTimer();
 
-		// Sinkronisasi Real-Time SSE: Segarkan katalog ketika ada produk/stok baru & dengarkan notifikasi
+		// Sinkronisasi Real-Time SSE (dibuka setelah jeda ringan 800ms agar tidak memblokir startup awal)
 		if (typeof window !== 'undefined' && 'EventSource' in window) {
-			try {
-				posSseSource = new EventSource('/api/realtime/events');
-				posSseSource.onopen = () => {
-					isPosSseConnected = true;
-				};
-				posSseSource.onerror = () => {
-					isPosSseConnected = false;
-				};
-				posSseSource.addEventListener('STOCK_CHANGED', (event: MessageEvent) => {
-					try {
-						const payload = JSON.parse(event.data || '{}');
-						if (Array.isArray(payload?.items) && payload.items.length > 0) {
-							updateLocalStockBalance(payload.items);
-							// Perbarui stok dan harga di katalog cepat seketika di RAM tanpa memunculkan loading
-							const patchResult = applyStockPatchesToCatalog(catalogProducts, payload.items);
-							if (patchResult.changed) {
-								catalogProducts = patchResult.products;
-								persistCatalogSnapshot(catalogProducts, catalogLastFetchedAt || Date.now());
-							}
-							if (patchResult.hasUnknownProduct || catalogProducts.length === 0) {
+			startupSseTimer = setTimeout(() => {
+				startupSseTimer = null;
+				try {
+					posSseSource = new EventSource('/api/realtime/events');
+					posSseSource.onopen = () => {
+						isPosSseConnected = true;
+					};
+					posSseSource.onerror = () => {
+						isPosSseConnected = false;
+					};
+					posSseSource.addEventListener('STOCK_CHANGED', (event: MessageEvent) => {
+						try {
+							const payload = JSON.parse(event.data || '{}');
+							if (Array.isArray(payload?.items) && payload.items.length > 0) {
+								updateLocalStockBalance(payload.items);
+								// Perbarui stok dan harga di katalog cepat seketika di RAM tanpa memunculkan loading
+								const patchResult = applyStockPatchesToCatalog(catalogProducts, payload.items);
+								if (patchResult.changed) {
+									catalogOverride = patchResult.products;
+									persistCatalogSnapshot(patchResult.products, catalogLastFetchedAt || Date.now());
+								}
+								if (patchResult.hasUnknownProduct || catalogProducts.length === 0) {
+									catalogDirty = true;
+									scheduleSilentCatalogRefresh(450);
+								}
+							} else {
 								catalogDirty = true;
 								scheduleSilentCatalogRefresh(450);
 							}
-						} else {
+						} catch {
 							catalogDirty = true;
 							scheduleSilentCatalogRefresh(450);
 						}
-					} catch {
-						catalogDirty = true;
-						scheduleSilentCatalogRefresh(450);
-					}
-				});
+					});
 
-				// Transaksi Berhasil dari SSE (Terminal lain atau background sync)
-				posSseSource.addEventListener('TRANSACTION_COMPLETED', (event: MessageEvent) => {
-					try {
-						const payload = JSON.parse(event.data);
-						if (completedTxData?.receiptNumber === payload.receiptNumber) return;
-						addAppNotification({
-							type: 'TRANSACTION',
-							title: 'Transaksi Kasir Berhasil',
-							message: payload.message || `No: ${payload.receiptNumber} sebesar ${formatCurrency(payload.totalAmount)}`,
-							receiptNumber: payload.receiptNumber,
-							amount: payload.totalAmount
-						});
-					} catch {}
-				});
+					// Transaksi Berhasil dari SSE (Terminal lain atau background sync)
+					posSseSource.addEventListener('TRANSACTION_COMPLETED', (event: MessageEvent) => {
+						try {
+							const payload = JSON.parse(event.data);
+							if (completedTxData?.receiptNumber === payload.receiptNumber) return;
+							addAppNotification({
+								type: 'TRANSACTION',
+								title: 'Transaksi Kasir Berhasil',
+								message: payload.message || `No: ${payload.receiptNumber} sebesar ${formatCurrency(payload.totalAmount)}`,
+								receiptNumber: payload.receiptNumber,
+								amount: payload.totalAmount
+							});
+						} catch {}
+					});
 
-				// Pesanan Shopee Masuk dari SSE
-				posSseSource.addEventListener('SHOPEE_ORDER_RECEIVED', (event: MessageEvent) => {
-					try {
-						const payload = JSON.parse(event.data);
-						addAppNotification({
-							type: 'SHOPEE',
-							title: '🛒 Pesanan Shopee Masuk!',
-							message: payload.message || `Pesanan #${payload.orderSn} oleh ${payload.buyerUsername}`,
-							orderSn: payload.orderSn,
-							buyerUsername: payload.buyerUsername,
-							shippingCarrier: payload.shippingCarrier,
-							amount: payload.totalAmount
-						});
-					} catch {}
-				});
-			} catch {}
+					// Pesanan Shopee Masuk dari SSE
+					posSseSource.addEventListener('SHOPEE_ORDER_RECEIVED', (event: MessageEvent) => {
+						try {
+							const payload = JSON.parse(event.data);
+							addAppNotification({
+								type: 'SHOPEE',
+								title: '🛒 Pesanan Shopee Masuk!',
+								message: payload.message || `Pesanan #${payload.orderSn} oleh ${payload.buyerUsername}`,
+								orderSn: payload.orderSn,
+								buyerUsername: payload.buyerUsername,
+								shippingCarrier: payload.shippingCarrier,
+								amount: payload.totalAmount
+							});
+						} catch {}
+					});
+				} catch {}
+			}, 800);
 		}
 
 		// Fallback Poller ringan untuk mendeteksi pesanan Shopee baru (hemat bandwidth: limit=1, skip saat tab tidak aktif)
@@ -2045,6 +2070,9 @@ ${shiftNotes.trim() ? `📝 *Catatan Kasir:* ${shiftNotes.trim()}\n-------------
 		if (posSseSource) posSseSource.close();
 		if (shopeePollingInterval) clearInterval(shopeePollingInterval);
 		if (catalogSseRefreshTimer) clearTimeout(catalogSseRefreshTimer);
+		if (startupShiftsTimer) clearTimeout(startupShiftsTimer);
+		if (startupReceiptsTimer) clearTimeout(startupReceiptsTimer);
+		if (startupSseTimer) clearTimeout(startupSseTimer);
 	});
 </script>
 
