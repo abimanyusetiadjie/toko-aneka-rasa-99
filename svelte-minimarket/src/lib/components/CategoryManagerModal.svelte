@@ -206,6 +206,11 @@
 									success: false,
 									message: data?.message || 'Gagal menambahkan kategori.'
 								};
+							} else if (result.type === 'error') {
+								feedback = {
+									success: false,
+									message: 'Gagal terhubung ke server. Periksa koneksi lalu coba lagi.'
+								};
 							}
 						};
 					}}
@@ -284,6 +289,11 @@
 												feedback = {
 													success: false,
 													message: data?.message || 'Gagal memperbarui kategori.'
+												};
+											} else if (result.type === 'error') {
+												feedback = {
+													success: false,
+													message: 'Gagal terhubung ke server saat menyimpan perubahan kategori.'
 												};
 											}
 										};
@@ -406,6 +416,11 @@
 													feedback = {
 														success: false,
 														message: data?.message || 'Gagal menghapus kategori.'
+													};
+												} else if (result.type === 'error') {
+													feedback = {
+														success: false,
+														message: 'Gagal terhubung ke server saat menghapus kategori.'
 													};
 												}
 											};

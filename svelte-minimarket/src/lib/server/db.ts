@@ -2374,7 +2374,8 @@ export async function createDbCategory(
 	try {
 		const client = await pool.connect();
 		try {
-			const existingRes = await client.query(`SELECT id, slug, name FROM categories`);
+			await client.query('BEGIN');
+			const existingRes = await client.query(`SELECT id, slug, name FROM categories FOR UPDATE`);
 			const existing = (existingRes.rows || []).map((r: any) => ({
 				id: String(r.id),
 				slug: String(r.slug || ''),
@@ -2383,6 +2384,7 @@ export async function createDbCategory(
 
 			const check = validateCategoryName(rawName, existing);
 			if (!check.valid) {
+				await client.query('ROLLBACK');
 				return { success: false, message: check.error };
 			}
 
@@ -2398,6 +2400,7 @@ export async function createDbCategory(
 				 RETURNING id, slug, name`,
 				[newId, uniqueSlug, check.normalizedName]
 			);
+			await client.query('COMMIT');
 			const row = insertRes.rows[0];
 			const created: Category = {
 				id: String(row.id),
@@ -2411,6 +2414,11 @@ export async function createDbCategory(
 			}
 
 			return { success: true, category: created };
+		} catch (txErr: any) {
+			try {
+				await client.query('ROLLBACK');
+			} catch {}
+			throw txErr;
 		} finally {
 			client.release();
 		}
@@ -2449,7 +2457,8 @@ export async function updateDbCategory(
 	try {
 		const client = await pool.connect();
 		try {
-			const existingRes = await client.query(`SELECT id, slug, name FROM categories`);
+			await client.query('BEGIN');
+			const existingRes = await client.query(`SELECT id, slug, name FROM categories FOR UPDATE`);
 			const existing = (existingRes.rows || []).map((r: any) => ({
 				id: String(r.id),
 				slug: String(r.slug || ''),
@@ -2458,11 +2467,13 @@ export async function updateDbCategory(
 
 			const current = existing.find((c) => c.id === targetId);
 			if (!current) {
+				await client.query('ROLLBACK');
 				return { success: false, message: 'Kategori tidak ditemukan.' };
 			}
 
 			const check = validateCategoryName(rawName, existing, targetId);
 			if (!check.valid) {
+				await client.query('ROLLBACK');
 				return { success: false, message: check.error };
 			}
 
@@ -2476,8 +2487,12 @@ export async function updateDbCategory(
 				 RETURNING id, slug, name`,
 				[check.normalizedName, uniqueSlug, targetId]
 			);
-
 			const row = updateRes.rows[0];
+			if (!row) {
+				await client.query('ROLLBACK');
+				return { success: false, message: 'Kategori tidak ditemukan atau baru saja dihapus.' };
+			}
+			await client.query('COMMIT');
 			const updated: Category = {
 				id: String(row.id),
 				slug: String(row.slug),
@@ -2497,6 +2512,11 @@ export async function updateDbCategory(
 			}
 
 			return { success: true, category: updated, previousName: current.name };
+		} catch (txErr: any) {
+			try {
+				await client.query('ROLLBACK');
+			} catch {}
+			throw txErr;
 		} finally {
 			client.release();
 		}
@@ -2563,6 +2583,18 @@ export async function deleteDbCategoryWithMigration(
 				slug: String(r.slug || ''),
 				name: String(r.name || '')
 			}));
+
+			// Validasi awal sebelum menyentuh kolom UUID products.category_id agar input non-UUID tidak memicu 22P02
+			const preCheck = validateCategoryDeletion({
+				categoryId: sourceId,
+				targetCategoryId,
+				categories: existing,
+				activeProductCount: 0
+			});
+			if (!preCheck.valid) {
+				await client.query('ROLLBACK');
+				return { success: false, message: preCheck.error };
+			}
 
 			const countsRes = await client.query(
 				`SELECT
